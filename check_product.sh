@@ -14,6 +14,12 @@
 # Host-local, not here (need staged databases under wow-sync/databases):
 #   python3 testing/serve.py            (build wow_read.db first)
 #   python3 testing/provenance_gate.py --root $HOME/notthott --exports …
+#
+# On the operator's host, two cases can drift from a clean checkout because
+# staged (gitignored) databases exist: site_gates' flip-npc-golden and
+# ask_eval --strict read what the staged data actually says. CI — a clean
+# checkout — is the contract; a red local run on exactly those two is the
+# staged data being newer than the fixture, not a defect.
 set -u
 cd "$(dirname "$0")"
 fail=0
