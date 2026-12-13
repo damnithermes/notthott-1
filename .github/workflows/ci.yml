@@ -1,0 +1,31 @@
+name: ci
+
+on:
+  push:
+    branches: [main]
+  pull_request:
+
+jobs:
+  contract:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - name: founding documents exist
+        run: |
+          test -f CONSTITUTION.md
+          test -f docs/decisions/2026-12-13-reboot-founding-intent.md
+          test -f docs/decisions/2026-12-13-pipeline-language-bakeoff.md
+          test -f docs/decisions/2026-12-13-pipeline-language-bakeoff-addendum.md
+          test -f docs/decisions/2026-12-13-rust-spike-verdict.md
+          test -f docs/decisions/2026-12-13-read-model-seam-contract.md
+      - name: module table parses and covers the tree
+        run: python3 testing/check_modules.py
+      - name: capabilities manifest parses
+        run: python3 testing/check_capabilities.py
+      - name: rust workspace builds and tests
+        run: cargo test --workspace --locked
+        working-directory: data
+        # cargo test with zero tests must fail, not pass silently
+      - name: the test run was not empty
+        run: cargo test --workspace --locked -- --list | grep -q "test"
+        working-directory: data

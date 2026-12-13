@@ -1,0 +1,11 @@
+[package]
+name = "notthott-data"
+version = "0.0.0"
+edition.workspace = true
+license.workspace = true
+description = "The notthott data engine: provenance-typed reads of the WoW Forever databases."
+
+[dependencies]
+
+[lints]
+workspace = true

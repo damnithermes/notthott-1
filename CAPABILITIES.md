@@ -1,0 +1,23 @@
+# Capabilities
+
+Every row answers a class of visitor questions. `not-yet` rows name the
+capability, not the design — the design arrives with the card that ships it.
+No card ids yet: ids come with real work, never with wishes.
+
+The gate discipline from the founding intent applies: a gate exists where a
+visitor-facing claim needs enforcing, and only there. No count is promised
+up front; the shipped rows decide.
+
+| capability | status | the visitor question it answers |
+|---|---|---|
+| item page | not-yet | What is this item — stats, source, and where the number came from? |
+| spell & recipe page | not-yet | What does this do, who learns it, and what does crafting it cost? |
+| quest page | not-yet | What starts this quest, what does it want, what does it pay? |
+| NPC & vendor page | not-yet | Who is this, what do they sell, and at what price? |
+| search & suggest | not-yet | I half-remember a name — take me there. |
+| market pages | not-yet | What is this worth on my house right now, and how old is that answer? |
+| character & professions view | not-yet | Given my character, what can I make and what pays? |
+| timeline | not-yet | What changed between builds — what did the hotfix touch? |
+
+Nothing here is chat-only. A capability ships when a visitor with no agent
+and no context can reach the answer at a URL.
