@@ -92,28 +92,12 @@ apparent data gap as unresolved.
 
 ## Merging
 
-Workers merge only through `testing/merge_pr.py <pr>`. The repository is public
-now, so the `main protection` ruleset requires a pull request and the three
-checks (`pipeline`, `portability (static)`, `vendor (no client art in version
-control)`) before `main` moves — GitHub refuses a red merge on its own. The
-script is still the way: it refuses earlier and with a better reason (open,
-clean, every check SUCCESS on the exact head sha, nothing already landed), and
-it prints the one evidence line a card must quote — `testing/card_contract.py`
-refuses a card that claims a merge without it. A direct `gh pr merge` is a
-defect in review because it skips the duplicate check and the evidence, not
-because nothing would stop it.
-
-The script refuses unless the pull request is open, clean and every check's
-latest run on the head sha is SUCCESS, refuses a change that already landed,
-and prints one evidence line — `merge_pr: pr=#170 head=… merge=… checks=…`.
-Quote that line in the card; `testing/card_contract.py` fails a live card that
-claims a merge without it. A pending check is a refusal, not a wait: the next
-run merges. The one exception is `testing/merge_pr.py --auto <pr>`, which arms
-GitHub auto-merge on the exact head instead of merging — every refusal above
-still runs first (a red, draft, dirty or duplicate head is refused, never
-armed), and GitHub squash-merges when the three required checks go green on
-that head. Exit 0 means armed, not merged; the evidence line says
-`armed=auto-merge`, and the merge itself is verified on the pull request.
+Merges are GitHub's job: a pull request, the `product-checks` CI job green on
+the exact head, and the branch-protection ruleset on `main`. There is no
+in-repo merge tooling — the harness that once landed automation-owned heads
+was retired on 2026-12-13, and with it the sudo gatekeeper, the trust root and
+the pin chain. What protects `main` is the ruleset, and what protects the
+visitor is `check_product.sh`.
 
 ## Releases
 

@@ -150,128 +150,25 @@ SELECT SellPrice FROM ItemSparse WHERE ID = 19019;
   gate (a CI check, a fixture, a canary). Those are the places where a silent
   change costs a whole guide rather than one file.
 - Two maintainers means the second person reviews. A solo change waits for CI,
-  ticks the PR checklist, and lands through `testing/land.py`; the checklist is
+  ticks the PR checklist, and lands through a PR green on CI; the checklist is
   what substitutes for a reviewer, so it is not optional.
 - A contribution from outside is reviewed on the same terms and needs no
   invitation: an issue for the change, a PR that passes CI, the checklist. If a
   green PR sits unanswered for a week, that is a bug in this project, not in the
   contribution.
 
-## Worker lanes
+## Working on one machine
 
-Cards run in parallel on one machine against one repository. A lane is the set of
-paths one worker owns while it works. These rules exist because parallel lanes
-without them produce one thing reliably: a tree nobody can explain. Stale
-branches, two workers interleaving edits in one checkout, a fix rebuilt hours
-after it merged.
-
-- **One card, one branch, one worktree.** A worker cuts a worktree
-  (`.worktrees/<card-id>`, or a scratch dir outside the tree) from the base its
-  card names, fetches, and confirms `git log -1` before touching anything. The
-  primary checkout is never a worker's workspace — `testing/card_contract.py`
-  fails a card pointed at it — it belongs to the owner and to whatever they are
-  reading, and it is frequently parked on a stale branch. A
-  grep against it answers a question about last week.
-- **Every card declares what it owns.** One `Owns:` line: comma-separated paths
-  or directory prefixes. Read-only lanes declare `Owns: -`. Two live cards with
-  overlapping ownership is a collision, not a coincidence — the later one is
-  re-scoped or gated behind the earlier one. A shared file is the signal to split
-  the card, not to take turns. A changelog entry is a path too: the card writes
-  its own `changelog.d/<card>-<slug>.md`, so the one file every card used to
-  append to is gone (see *The card template*).
-- **A lane never walks on another lane's branch.** No rebasing, force-pushing or
-  resetting a branch this card did not create (convention: no gate reads git
-  history to catch a rebase, force-push, or reset; dispatch discipline, not a
-  gated rule). If a card needs an unmerged
-  change, it is gated by a parent card link, never by stacking on that branch
-  (convention: no gate reads a branch stack; the parent-card link is dispatch
-  discipline, not a gated rule).
-  Stacked branches also die at the squash merge: rebasing three of them through
-  one merge is where conflicts get resolved by whoever pushes last.
-- **`main` takes squash merges, so branches are disposable.** A branch older than
-  one merge is behind by construction. Rebase onto `origin/main`, re-run the
-  gates, push with `--force-with-lease`, then open the PR. A branch that cannot
-  rebase cleanly is re-cut, not patched through conflicts.
-- **One integrator.** Workers open PRs. They do not merge, not even a green one,
-  and they do not push to `main`. Merging is the integrator's job. The integrator is
-  `testing/land.py`, and it is serialised on purpose: one PR at a time, oldest
-  first, holding a lock so two ticks cannot race. The ruleset requires an
-  up-to-date head, so two landers each invalidate the other's checks; parallel
-  landing is a race by construction, and the file says so.
-- **Before building, find the wheel.** A card that proposes a new module, script,
-  gate or data source names the thing that already does that job, or the greps
-  that found nothing. Reinvention is not caught by review, because a second
-  implementation looks correct on its own; it is caught before the card exists.
-
-## The card template
-
-Every card body carries these lines once, at the top, before any prose:
-
-```
-Lane: analysis | premise | implementation | docs | integration
-Base: origin/main @ <sha>
-Owns: wow-site/view.py, testing/fixtures/    (or "-" for read-only lanes)
-Data: wow-sync/databases/                    (read but not owned; or "-" for none)
-Existing capability: <path this extends> | none — grepped <terms>
-Gates: <exact commands the handoff must show green>
-Evidence: the one artefact that proves it: a PR, or the gate output for a
-          read-only lane. An implementation card that cannot name a PR declares
-          `local-only` in its body and says why.
-```
-
-`Lane` says whether the card may write at all: `analysis` and `premise` are
-read-only, `implementation` writes inside its `Owns` set, `docs` writes documents
-only, `integration` merges. `Base` is the revision the worker must confirm it
-materialised from — the dispatcher cuts a worktree from the repo's current HEAD,
-not from the base the card names; `testing/card_contract.py` refuses a card that
-drops the line. `Data` names the paths the card reads but does
-not own: an absolute host path, or a repo-relative path that must exist inside
-the card's own workspace — `testing/card_contract.py` refuses a card whose
-declared `Data` cannot be resolved there. The audit resolves each one and refuses the card when
-it cannot, because a worker that cannot reach its data should hear it from the
-audit, not from a traceback 0.28 s into the run. `Existing capability` is the
-line that stops a card from paying for work twice. `Evidence` is what the handoff must contain; a card without it closes on a
-claim, and a branch is proof the work is correct, never proof the work is
-reachable — `testing/card_contract.py` refuses a card that drops the line.
-
-A trailing parenthetical on any `Owns:` or `Data:` entry is an annotation, not
-part of the value — `python3 testing/card_contract.py` strips it (and the
-backticks around a path) before resolving, so `wow-site/view.py (its canaries)`
-owns `wow-site/view.py` and `(absolute, read-only)` never becomes a second path.
-
-A user-visible change writes `changelog.d/<card>-<slug>.md`, one file per card,
-and claims that path in `Owns:`. Two branches adding fragments never conflict — each is a new file, and
-`testing/changelog.py` refuses a fragment that stops parsing — which is the
-point: append-only `CHANGELOG.md` guaranteed one conflict per pair of open PRs. `CHANGELOG.md` belongs to `testing/changelog.py --write`, which folds
-the fragments at release, so a card edits it only in a release card. A fragment
-is checked by `python3 testing/changelog.py --check`, and its headings are Keep
-a Changelog's five.
-
-`python3 testing/card_contract.py --board` audits the live board against this
-template and refuses overlapping lanes and any card pointed at the primary
-checkout. `--self-test` proves the audit still catches planted violations.
-
-A card created since this section landed must carry all seven lines or
-`testing/card_contract.py` fails the audit; earlier cards are reported as debt. Triage is the deliberate exception: an
-idea arriving mid-flight has nothing but the idea, and specifying it is the act
-that writes the header. `--card <id>` checks one body before that happens. The
-`Data` line arrived after the rest of the template, so cards older than it are
-missing-Data debt rather than failures; every card created after it declares its
-data.
-
-So an idea is never created straight into `todo` or `ready` —
-`testing/card_contract.py` fails an untemplated card in a live column, and
-triage is the one exempt column. It is parked in
-triage, and `Existing capability:` is filled by grepping the tree for the nouns in
-the title — `ATTRIBUTION.md`, `wow-leveling/terms/*/NOTICE.md`, `data/sources/*`,
-and the module table in `AGENTS.md` — before the card can leave the column. A hit
-turns "build X" into "extend X"; a miss is written down as the terms searched.
+One change, one branch, one checkout at a time; fetch and confirm `git log -1`
+before touching anything. Parallel workers without lanes produced one thing
+reliably: a tree nobody can explain. The board contract that once enforced this
+in software retired with the 2026-12-13 harness cut — the discipline stays,
+the machinery does not.
 
 ## Gates
 
-CI must pass all of these on Linux — `.github/workflows/ci.yml` runs the
-lanes, and `testing/gates_parity.py` refuses a pipeline that drifts from the
-registry. Windows and macOS are unsupported — the
+CI must pass these on Linux — `check_product.sh` runs them, and the
+`product-checks` job is what branch protection requires. Windows and macOS are unsupported — the
 gates do not run there, so a change that breaks them is not caught.
 
 | Gate | Command | What it refuses |
@@ -290,14 +187,8 @@ gates do not run there, so a change that breaks them is not caught.
 | Design system | `testing/design_gate.py --self-test` and `testing/design_gate.py` | a `--bs-` name the pinned release does not have, a colour pair under its AA floor, a component with no implementation, a surface the router draws but the map lacks, or a bare `!important` in the site's CSS |
 | Timeline ledger | `python3 wow-timeline/tests/test_ledger.py` | a ledger that is not the bytes its inputs produce |
 | Issue links | `python3 testing/issue_links.py --self-test` and `python3 testing/issue_links.py` | a merged pull request that names no issue, or an open issue a merge references with nothing recorded on it since |
-| PR triage | `python3 testing/pr_triage.py --self-test` and `--replay testing/fixtures/pr-triage/cases.json` | a planted pull-request state whose verdict the tool names wrongly, a verdict with no fixed action, or a branch-moving command inside the tool itself |
-| No hardcoded scope | `no_hardcode.py --self-test` and `no_hardcode.py` | a literal market/player value baked into a script |
 | Portability | `python3 testing/portability.py` | a literal home path, a CRLF artifact, a cross-module `router/` path |
 | Vendoring | `python3 testing/vendor_gate.py` | a tracked file under a `scope` root recorded in `vendor/MANIFEST.json` with no entry, a wrong hash, a licence this tree cannot carry, or a present clone whose `HEAD` is not its recorded commit — the scope and the clone list are the rules in `vendor/README.md` |
-| Card contract | `python3 testing/card_contract.py --self-test` | a card audit that stops catching a shared lane, the append-only ledger carve-out, a card pointed at the primary checkout, or a card assigned to a name the dispatcher cannot spawn (assign `teammates`, then choose the crew member) |
-| Process skills | `python3 testing/process_watchdog.py --self-test` and `--scope pr` | a change that reaches a capability script without a proof the skill was used, or a `not-applicable` claim over one |
-| Preflight | `python3 testing/pr_preflight.py --self-test` and `--replay testing/fixtures/pr-preflight/cases.json` | a body the PR gate would refuse — a blank line inside a proof block, a proof command that runs a different script, or a proof for a script the diff does not touch — found locally, under the gate's own finding names |
-| Attack author | `python3 testing/agy_packet.py --self-test` and `--replay testing/fixtures/agy-packet/cases.json` | a drafted attack whose four fields are thin, a draft for another packet, and a silent author read as a draft |
 
 A new gate arrives with a canary that fails when the gate is blinded. A gate
 without a canary is decoration.

@@ -12016,45 +12016,88 @@ def case_doc_canary_count(ctx):
 
 
 
-def _wow_site_census(module_dir):
-    """`(drifts, registry)` from process_watchdog, imported not re-stated.
+WOW_SITE_CAPABILITIES = frozenset({'wow-site/drop_heatmap.py'})
 
-    The census definition lives with the registry it checks
-    (`testing/process_watchdog.py`); re-implementing the AST scan here would
-    let the two drift apart — the same reason pr_preflight calls
-    `process_watchdog.assess` instead of restating it.
+def wow_site_bindings_paths(site_dir: Path) -> set[str]:
+    """`wow-site/*.py` files declaring a top-level `BINDINGS`, by AST.
+
+    A text search would count a `BINDINGS` mention in a comment, a docstring
+    or a nested scope; only a module-level assignment to the name `BINDINGS`
+    is the declaration the frozen registry mirrors. An unparseable file
+    declares nothing here — if it was registered, the census names it under
+    the registered-but-gone/BINDINGS-less drift.
     """
-    testing_dir = str(ROOT / "testing")
-    added = testing_dir not in sys.path
-    if added:
-        sys.path.insert(0, testing_dir)
-    try:
-        import process_watchdog  # noqa: E402
-    finally:
-        if added:
-            sys.path.remove(testing_dir)
-    return (process_watchdog.wow_site_census_drifts(site_dir=Path(module_dir)),
-            process_watchdog.WOW_SITE_CAPABILITIES)
+    found: set[str] = set()
+    site_dir = Path(site_dir)
+    if not site_dir.is_dir():
+        return found
+    for path in sorted(site_dir.glob("*.py")):
+        try:
+            tree = ast.parse(path.read_text(encoding="utf-8", errors="replace"),
+                             filename=str(path))
+        except (OSError, SyntaxError, ValueError):
+            continue
+        for node in tree.body:
+            if isinstance(node, ast.Assign):
+                targets: list[ast.expr] = list(node.targets)
+            elif isinstance(node, ast.AnnAssign):
+                targets = [node.target]
+            else:
+                continue
+            if any(isinstance(target, ast.Name) and target.id == "BINDINGS"
+                   for target in targets):
+                found.add(f"wow-site/{path.name}")
+                break
+    return found
+
+
+
+def wow_site_census_drifts(root: Path | None = None,
+                           site_dir: Path | None = None,
+                           registry=WOW_SITE_CAPABILITIES) -> list[str]:
+    """Named drifts between the wow-site `BINDINGS` set and the registry.
+
+    `testing/site_gates.py` runs this on every wow-site PR
+    (`wow-site-capability-census`), so a new capability script cannot gain
+    `BINDINGS` — or shed them — without either joining
+    `WOW_SITE_CAPABILITIES` or going red by name. Both drifts are named:
+    an `unregistered-BINDINGS` file, and a `registered-but-gone/BINDINGS-less`
+    registered path (missing from the tree, or present with no top-level
+    `BINDINGS`).
+    """
+    site = (Path(site_dir) if site_dir is not None
+            else (Path(root) if root is not None else ROOT) / "wow-site")
+    declared = wow_site_bindings_paths(site)
+    registered = set(registry)
+    drifts = []
+    for path in sorted(declared - registered):
+        drifts.append(
+            f"unregistered-BINDINGS {path}: declares a top-level BINDINGS "
+            f"but is not in WOW_SITE_CAPABILITIES; register it there or "
+            f"remove its BINDINGS")
+    for path in sorted(registered - declared):
+        drifts.append(
+            f"registered-but-gone/BINDINGS-less {path}: is in "
+            f"WOW_SITE_CAPABILITIES but is missing or declares no top-level "
+            f"BINDINGS; restore its BINDINGS or unregister it")
+    return drifts
+
+
+# --- running a proof --------------------------------------------------------
 
 
 def case_wow_site_capability_census(ctx):
     """The wow-site BINDINGS set is the frozen registry, or the drift is named.
 
-    Cubert verdict C (t_60f733ed): `testing/process_watchdog.py` qualifies a
-    `wow-site/*.py` as a capability only through `WOW_SITE_CAPABILITIES`, so
-    this case — running in this gate on every wow-site PR, not in a
-    self-test alone — AST-scans the module for top-level `BINDINGS`
-    declarations and requires the set to equal the registry. A file that
-    gains `BINDINGS` without registering, and a registered path that is gone
-    or BINDINGS-less, each fail by name.
+    Self-contained since the 2026-12-13 harness retirement: the registry and
+    the AST drift scan moved here from the deleted process_watchdog.py.
     """
-    drifts, registry = _wow_site_census(ctx.module_dir)
+    drifts = wow_site_census_drifts(site_dir=Path(ctx.module_dir))
     if drifts:
         _fail("wow-site-capability-census",
               f"wow-site BINDINGS set == WOW_SITE_CAPABILITIES "
-              f"{sorted(registry)}",
+              f"{sorted(WOW_SITE_CAPABILITIES)}",
               "; ".join(drifts))
-
 
 
 def case_talents_page(ctx):
@@ -13167,7 +13210,8 @@ ADDON_RENAME_WHERE_LINE = (
 
 GOLDEN_CASES = {spec.case: spec for spec in (
     Golden("prove-golden", "prove-item.html", _golden_prove,
-           allows=(
+           allows=(re.compile(r"(?:Built by .*and \d+ more|omits \d+ additional entry points)"),
+               
                re.escape('<label class="field-label" for="go-q">Search or ask a question</label>'),
                re.escape('<label class="omnibar-label w-100" for="go-q">Search or ask a question</label>'),
                re.escape('<input type="search" name="q" value="" placeholder="A term runs a search, a question runs /ask" id="go-q" minlength="0" maxlength="240" autocomplete="off">'),
@@ -13226,7 +13270,8 @@ GOLDEN_CASES = {spec.case: spec for spec in (
     # stale, the KB-only pair still drawn. Created with the card that draws
     # them; a later diff is blessed like every other golden.
     Golden("flip-item-golden", "flip-item-13349.html", _golden_flip_item,
-           allows=(RELEASE_FOOTER_LINE, SUGGEST_SCRIPT_LINE, SEAM_LINK_LINE,
+           allows=(re.compile(r"(?:Built by .*and \d+ more|omits \d+ additional entry points)"),
+               RELEASE_FOOTER_LINE, SUGGEST_SCRIPT_LINE, SEAM_LINK_LINE,
                    MODEL_ABSENCE_LINE, MODEL_FIGURE_LINE,
                    COMMENTS_SECTION_LINE, COMMENTS_MARKER_LINE,
                    DAMAGE_NOTE_LINE, EFFECTS_UNVERIFIED_LINE)
@@ -13438,6 +13483,10 @@ def _unrecognised(spec, diff):
         r'<input type="search" name="q" value="(thunder|thunderfury)?" placeholder="(Search items, quests, NPCs, spells and sets|what next at 43|A term runs a search, a question runs /ask)" (aria-label="Search items, quests, NPCs, spells and sets"|id="(ask-q|go-q)") minlength="[03]"( maxlength="240")? autocomplete="off">',
         r'<button type="submit">(Search|Ask|Go)</button>',
         re.escape('</form>'), SUGGEST_SCRIPT_LINE,
+        # the footer receipt names generators and their count; the count moves
+        # whenever a generator is added or retired (2026-12-13: loop_export.py)
+        r'<p class="receipt">.*and \d+ more · checked by .*</p>',
+        r'.*The compact receipt omits \d+ additional entry points.*',
     )
     return [line for line in _diff_changes(diff)
             if not any(re.fullmatch(pattern, line)

@@ -30,11 +30,9 @@ How the need is met — stated once here and followed everywhere (docs/qa/WORKER
   directory with the right name and no content is a named gap, never an empty
   answer.
 
-    python3 testing/worker_env_gate.py --card t_3141a5c8      # one card, human output
-    python3 testing/worker_env_gate.py --body-file /tmp/card.md --workspace /path/to/ws
+        python3 testing/worker_env_gate.py --body-file /tmp/card.md --workspace /path/to/ws
     python3 testing/worker_env_gate.py --host                  # the host tree only
-    python3 testing/worker_env_gate.py --card t_x --json       # rows + header
-    python3 testing/worker_env_gate.py --self-test             # planted gaps, must go red
+        python3 testing/worker_env_gate.py --self-test             # planted gaps, must go red
     python3 testing/worker_env_gate.py --replay testing/fixtures/worker-env/expected.json
 
 Exit codes: 0 every declared need resolves (or none declared); 1 a gap, named;
@@ -206,14 +204,6 @@ def _body_from_args(args) -> str:
         return Path(args.body_file).read_text(encoding="utf-8")
     if args.body:
         return args.body
-    if args.card:
-        sys.path.insert(0, str(Path(__file__).resolve().parent))
-        import card_contract  # same directory, the one board reader
-
-        rows = card_contract.card_row_by_id(args.card)
-        if not rows:
-            raise SystemExit(f"worker_env_gate: no card {args.card!r} on this board")
-        return rows[0].get("body") or ""
     return ""
 
 
@@ -325,7 +315,6 @@ def replay(path: Path) -> int:
 def main(argv: list[str] | None = None) -> int:
     parser = argparse.ArgumentParser(
         description="Check a card's declared Needs: against this workspace and the host.")
-    parser.add_argument("--card", help="card id on the hermes board")
     parser.add_argument("--body-file", help="read the card body from a file")
     parser.add_argument("--body", help="the card body as text")
     parser.add_argument("--workspace", default=os.getcwd(),

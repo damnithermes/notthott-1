@@ -1,7 +1,7 @@
 {
   "schema": "notthott-receipts/1",
   "sources": {
-    "wow-site/CAPABILITIES.md": "7daa0efeff455ca687c9a437c2bd6fc45bcd9c1f635b862e5f9eea4ac3be948b",
+    "wow-site/CAPABILITIES.md": "2cd4e6b24432c21c28ef8ffcb7baf2970616114a123633eba5f65acbd31f4265",
     "docs/design-system.md": "3df3c8999a5803239ee36ee7ab0154bfe50955bd76639caa2ae1ba36c42d3af4"
   },
   "pages": {
@@ -215,7 +215,7 @@
         "testing/map_gate.py",
         "testing/no_model_gate.py"
       ],
-      "entry_points_truncated": 4
+      "entry_points_truncated": 3
     },
     "item-tooltip": {
       "schema": "item-tooltip",
@@ -333,9 +333,9 @@
         "/pulse"
       ],
       "entry_points": [
-        "testing/loop_export.py",
         "wow-site/server.py",
-        "wow-site/view.py"
+        "wow-site/view.py",
+        "testing/site_gates.py"
       ],
       "module": "wow-site",
       "gates": [
@@ -344,7 +344,7 @@
         "testing/map_gate.py",
         "testing/no_model_gate.py"
       ],
-      "entry_points_truncated": 1
+      "entry_points_truncated": 0
     },
     "quest-endpoints": {
       "schema": "quest-endpoints",
@@ -396,8 +396,7 @@
       ],
       "entry_points": [
         "wow-site/server.py",
-        "wow-site/view.py",
-        "testing/roadmap_snapshot.py"
+        "wow-site/view.py"
       ],
       "module": "wow-site",
       "gates": [
@@ -406,7 +405,7 @@
         "testing/map_gate.py",
         "testing/no_model_gate.py"
       ],
-      "entry_points_truncated": 1
+      "entry_points_truncated": 0
     },
     "search-results": {
       "schema": "search-results",
