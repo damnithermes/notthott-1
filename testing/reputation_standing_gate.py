@@ -13,16 +13,28 @@ gate is measured against.
 The finding it produces: `reputation:<assertion>` — an invented age, a row
 dropping any of its ten fields, a derived value that disagrees with
 ceiling/value/floor, a value outside its tier bounds, a fabricated standing on
-an unobserved faction, unsorted rows, or a pinned count drifting from the five
-committed captures. `--self-test` plants defects in a hand-constructed
-document (never borrowing a row that happens to exist in the live data) and
-requires the live assertions to go red, so a blinded gate cannot pass. The
-check is hermetic: it re-runs the reader by subprocess, never imports a
-neighbour's `router/`.
+an unobserved faction, unsorted rows, or counts drifting from the committed
+FIXTURE captures under `testing/fixtures/reputation-standing/state/`.
+Character state is local-only sample data (owner decision, 2026-12-12,
+STATE-CONTRACT.md): a checkout and CI carry no captures, so hand-pinned
+numbers can only live beside hand-written fixture captures that never drift.
+When the local vault (`wow-character/`) does hold real captures, this gate
+also runs the structural assertions over them as the richer oracle; when it
+does not, it prints a named skip saying exactly what went unverified (the vault serves as
+oracle only under the importer's stamp — an unstamped or drifted capture is a named refusal) — a
+silent skip is indistinguishable from work. Over the vault the unknown-path
+coverage probe (`no-coverage-row`) is a property of live play, not a data
+defect: a fully-observed vault is named host-unverified on that check, never
+red — the fixture pass owns the entry point's always-runs guarantee. `--self-test` plants defects in a
+hand-constructed document (never borrowing a row that happens to exist in the
+live data) and requires the fixture assertions to go red, so a blinded gate
+cannot pass. The check is hermetic: it re-runs the reader by subprocess, never
+imports a neighbour's `router/`.
 
     python3 testing/reputation_standing_gate.py
     python3 testing/reputation_standing_gate.py --self-test
     python3 testing/reputation_standing_gate.py --attack dropped-field
+    python3 testing/reputation_standing_gate.py --state-root DIR   # oracle root
 
 Exit 0 clean (or a self-test/attack that passed), 1 a finding, 2 usage/harness error.
 """
@@ -36,6 +48,12 @@ from pathlib import Path
 
 ROOT = Path(__file__).resolve().parents[1]
 READER = ROOT / "wow-leveling" / "router" / "scripts" / "reputation_standing.py"
+# The oracle this gate always runs: hand-written fixture captures, committed,
+# immune to play. The local vault (`wow-character/`) is the richer oracle when
+# a host carries it; character state is local-only and never repo-tracked.
+FIXTURE_STATE = ROOT / "testing" / "fixtures" / "reputation-standing" / "state"
+VAULT_STATE = ROOT / "wow-character"
+CAPTURE_GLOB = "*/*-reputations.json"
 
 # Every field the reader prints travels beside the field it came from. This is
 # the consuming contract, held here independently of the reader's declaration.
@@ -44,27 +62,23 @@ ROW_FIELDS = ("dataset", "faction", "standing", "value", "ceiling", "floor",
 NUMERIC_FIELDS = ("value", "ceiling", "floor", "to_next", "into_tier", "tier_span")
 UNOBSERVED = "not observed on this dump"
 
-# Pinned against the five committed <given>-reputations.json captures,
-# hand-read 2026-12-07, re-read 2026-12-10 after live play moved Argent Dawn
-# to Friendly, Stormwind to 20048, and surfaced the Barkskin Burrow faction
-# (see the fixture's own provenance line).
-PINNED_COUNTS = {
-    "captures": 5, "faction_union": 25, "rows": 125,
-    "observed": 38, "unobserved": 87, "negative_value": 3,
+# Hand-checked against the two fixture captures on 2026-12-12, re-read from
+# the raw JSON by eye: atlas-hunter (five factions, two negative tiers, an
+# Honored city, a Darkspear Neutral) and boreas-mage (three factions, a Hated
+# Darkspear, a Friendly Stormwind). These numbers cannot drift: the captures
+# they describe are committed fixture bytes.
+FIXTURE_COUNTS = {
+    "captures": 2, "faction_union": 6, "rows": 12,
+    "observed": 8, "unobserved": 4, "negative_value": 3,
     "at_tier_ceiling": 0,
 }
-PINNED_UNION = [
-    "Argent Dawn", "Azeroth Commerce Authority", "Barkskin Burrow", "Bloodsail Buccaneers",
-    "Booty Bay", "Brotherhood of the Horse", "Cenarion Circle",
-    "Darkmoon Faire", "Darkspear Trolls", "Darnassus", "Everlook",
-    "Gadgetzan", "Gnomeregan Exiles", "High Order", "Ironforge",
-    "Kirin Tor", "Nightclaw Druids", "Orgrimmar", "Powderfuse", "Ratchet",
-    "Stormwind", "Thorium Brotherhood", "Thunder Bluff", "Timbermaw Hold",
-    "Undercity",
+FIXTURE_UNION = [
+    "Argent Dawn", "Bloodsail Buccaneers", "Darkspear Trolls",
+    "Stormwind", "Timbermaw Hold", "Undercity",
 ]
-PINNED_STANDINGS = ["Friendly", "Hated", "Honored", "Neutral", "Unfriendly"]
-PINNED_BY_STANDING = {"Friendly": 20, "Hated": 1, "Honored": 2,
-                      "Neutral": 13, "Unfriendly": 2}
+FIXTURE_STANDINGS = ["Friendly", "Hated", "Honored", "Neutral", "Unfriendly"]
+FIXTURE_BY_STANDING = {"Friendly": 2, "Hated": 2, "Honored": 1,
+                       "Neutral": 2, "Unfriendly": 1}
 PINNED_DERIVATIONS = {
     "to_next": "ceiling - value (points until the next standing tier)",
     "into_tier": "value - floor (points into the current tier)",
@@ -86,18 +100,55 @@ def _unobserved(ds, faction):
             "observed": False}
 
 
-# Rows read by hand from the raw captures: two negative tiers, an Honored
-# city, a zero value, an unobserved faction and a second character's Stormwind.
+# Rows read by hand from the fixture captures: two negative tiers, an Honored
+# city, an unobserved faction, a Darkspear that is Hated on one character and
+# Neutral on the other, and two characters' Stormwind at different standings.
 SPOT_CHECKS = (
-    _row("douglas-falcon", "Argent Dawn", "Friendly", 3140, 9000, 3000),
-    _row("douglas-falcon", "Bloodsail Buccaneers", "Hated", -7250, -6000, -42000),
-    _row("douglas-falcon", "Stormwind", "Honored", 20048, 21000, 9000),
-    _row("douglas-falcon", "Timbermaw Hold", "Unfriendly", -2670, 0, -3000),
-    _unobserved("douglas-falcon", "Darkspear Trolls"),
-    _row("money-bananastand", "Nightclaw Druids", "Neutral", 0, 3000, 0),
-    _row("internal-cooldown", "Stormwind", "Friendly", 3225, 9000, 3000),
-    _row("say-vandelay", "Undercity", "Neutral", 500, 3000, 0),
+    _row("atlas-hunter", "Argent Dawn", "Friendly", 3140, 9000, 3000),
+    _row("atlas-hunter", "Bloodsail Buccaneers", "Hated", -7250, -6000, -42000),
+    _row("atlas-hunter", "Stormwind", "Honored", 20048, 21000, 9000),
+    _row("atlas-hunter", "Timbermaw Hold", "Unfriendly", -2670, 0, -3000),
+    _row("atlas-hunter", "Darkspear Trolls", "Neutral", 250, 3000, 0),
+    _unobserved("atlas-hunter", "Undercity"),
+    _row("boreas-mage", "Darkspear Trolls", "Hated", -7250, -6000, -42000),
+    _row("boreas-mage", "Stormwind", "Friendly", 3225, 9000, 3000),
+    _unobserved("boreas-mage", "Argent Dawn"),
+    _row("boreas-mage", "Undercity", "Neutral", 500, 3000, 0),
 )
+
+
+def vault_captures(state_root: Path) -> list[Path]:
+    """The live captures this host carries, discovered the way the reader does."""
+    if not state_root.is_dir():
+        return []
+    return sorted((p for p in state_root.glob(CAPTURE_GLOB) if p.is_file()),
+                  key=lambda p: str(p))
+
+
+IMPORTER = ROOT / "wow-sync" / "router" / "scripts" / "wow_character_sync.py"
+
+
+def vault_stamp_problems(vault_root: Path) -> list[str]:
+    """Refusals from the importer's vault stamp for the captures in this root.
+
+    Character state is local-only, so the vault may only serve as an oracle
+    if its bytes are the bytes a clean import stamped (t_231ee396): verify
+    first. A non-importer write — a partial dump, a tool bug, an agent
+    editing data it should not — is a named refusal, never a silent skip.
+    [] means the stamp vouches for every capture this root holds.
+    """
+    try:
+        done = subprocess.run(
+            [sys.executable, str(IMPORTER), "--verify-vault-stamp",
+             "--vault", str(vault_root)],
+            capture_output=True, text=True, timeout=120)
+        verdict = json.loads(done.stdout)
+    except (OSError, ValueError) as exc:
+        return [f"the vault-stamp verifier could not run: {exc}"]
+    if done.returncode not in (0, 1):
+        return [f"the vault-stamp verifier exited {done.returncode}: "
+                f"{(done.stderr or done.stdout).strip()[-160:]}"]
+    return list(verdict.get("problems") or [])
 
 
 def read_document(state_root: Path | None) -> dict:
@@ -172,14 +223,14 @@ def evaluate(doc: dict, pinned: bool) -> list[str]:
         findings.append("reputation:no-coverage-row: no unobserved row, so the unknown is invisible")
 
     if pinned:
-        if header.get("counts") != PINNED_COUNTS:
+        if header.get("counts") != FIXTURE_COUNTS:
             findings.append(f"reputation:counts: {header.get('counts')} != "
-                            f"hand-checked {PINNED_COUNTS}")
-        if header.get("faction_union") != PINNED_UNION:
-            findings.append("reputation:union: faction union drifted from the raw captures")
-        if header.get("standings_observed") != PINNED_STANDINGS:
+                            f"hand-checked {FIXTURE_COUNTS}")
+        if header.get("faction_union") != FIXTURE_UNION:
+            findings.append("reputation:union: faction union drifted from the fixture captures")
+        if header.get("standings_observed") != FIXTURE_STANDINGS:
             findings.append("reputation:standings: standing labels drifted")
-        if header.get("by_standing") != PINNED_BY_STANDING:
+        if header.get("by_standing") != FIXTURE_BY_STANDING:
             findings.append("reputation:by-standing: the standing mix drifted")
         by_key = {(r.get("dataset"), r.get("faction")): r for r in rows}
         for want in SPOT_CHECKS:
@@ -216,11 +267,38 @@ def _base_doc() -> dict:
 def self_test() -> int:
     checks = 0
     defects = 0
-    live = evaluate(read_document(None), pinned=True)
-    assert not live, f"live capture should be clean: {live}"
+    fixture = evaluate(read_document(FIXTURE_STATE), pinned=True)
+    assert not fixture, f"fixture captures should be clean: {fixture}"
     checks += 1
+    # The local vault, when this host carries one, is the richer oracle here
+    # too: structural assertions only (its numbers are nobody's pin). Absent
+    # is a named skip, never a silent pass.
+    vault = vault_captures(VAULT_STATE)
+    if vault:
+        stamp_problems = vault_stamp_problems(VAULT_STATE)
+        assert not stamp_problems, ("the vault stamp refuses the oracle: "
+                                    + "; ".join(stamp_problems))
+        live = evaluate(read_document(None), pinned=False)
+        # `no-coverage-row` over the vault is a fact about live data, not a
+        # defect: a character whose every tracked faction was observed
+        # cannot exercise the unknown row. It is named-unverified on the vault
+        # pass (the fixture pass below keeps proving the entry point always
+        # runs); every other vault finding is a data defect and stays red.
+        live_defects = [f for f in live if "no-coverage-row" not in f]
+        assert not live_defects, \
+            f"live vault capture should be structurally clean: {live_defects}"
+        note = ("" if len(live_defects) == len(live) else
+                " — vault carries no unobserved row: the unknown-labelling "
+                "check is fixture-proved, host-unverified on live data")
+        print(f"self-test: local vault oracle ran over {len(vault)} capture(s) "
+              f"under a verified import stamp{note}")
+    else:
+        print("self-test: local vault oracle SKIPPED — no "
+              f"{CAPTURE_GLOB} under {VAULT_STATE.name}/; structural assertions "
+              "over live captures unverified on this checkout (character state "
+              "is local-only, by design)")
     # Every planted defect is synthetic, so the self-test keeps working when
-    # the live data changes. The clean synthetic doc must itself be clean.
+    # the fixture data changes. The clean synthetic doc must itself be clean.
     assert not evaluate(_base_doc(), pinned=False), "clean synthetic doc raised a finding"
     checks += 1
 
@@ -273,8 +351,8 @@ def self_test() -> int:
     assert any("unordered" in f for f in planted), \
         f"unsorted rows passed the gate: {planted}"
     checks += 1; defects += 1
-    # Defect 8: the pinned count drifts on a copy of the live document.
-    drift = read_document(None)
+    # Defect 8: the fixture count drifts on a copy of the fixture document.
+    drift = read_document(FIXTURE_STATE)
     drift["header"]["counts"]["rows"] = 999
     planted = evaluate(drift, pinned=True)
     assert any("counts" in f for f in planted), \
@@ -316,29 +394,73 @@ def attack(kind: str) -> int:
 def main() -> int:
     ap = argparse.ArgumentParser(description=__doc__.splitlines()[0] if __doc__ else "gate")
     ap.add_argument("--self-test", action="store_true")
-    ap.add_argument("--state-root", help="override the capture root (used by --self-test)")
+    ap.add_argument("--state-root", help="override the local-vault oracle root (default: wow-character/)")
     ap.add_argument("--attack", help="plant a defect and show the finding")
     args = ap.parse_args()
     if args.self_test:
         return self_test()
     if args.attack:
         return attack(args.attack)
+    # Pass 1 — the fixture oracle, run everywhere: the shipped entry point's
+    # hand-checked numbers, immune to play. A checkout that carries no
+    # captures still has to prove it consumes the reader's fields.
     try:
-        doc = read_document(Path(args.state_root) if args.state_root else None)
+        fixture_doc = read_document(FIXTURE_STATE)
     except (RuntimeError, ValueError, OSError) as exc:
-        print(f"reputation_standing_gate: harness error: {exc}", file=sys.stderr)
+        print(f"reputation_standing_gate: fixture harness error: {exc}", file=sys.stderr)
         return 2
-    findings = evaluate(doc, pinned=True)
+    findings = evaluate(fixture_doc, pinned=True)
+    # Pass 2 — the local vault oracle where this host carries one: structural
+    # assertions over the real captures, no numbers pinned (state is
+    # local-only and drifts by design). Absent is named, never silent.
+    oracle_root = Path(args.state_root) if args.state_root else VAULT_STATE
+    vault = vault_captures(oracle_root)
+    vault_unverified: list[str] = []
+    try:
+        if vault:
+            stamp_problems = vault_stamp_problems(oracle_root)
+            if stamp_problems:
+                findings += [f"reputation:vault-stamp: {p}" for p in stamp_problems]
+            else:
+                vault_findings = evaluate(read_document(oracle_root), pinned=False)
+                # The unknown-path coverage probe is a property of live play,
+                # not of the data's integrity: a fully-observed vault cannot
+                # exercise the unobserved row. Name it as unverified instead
+                # of turning the gate red — the fixture pass owns the always-
+                # runs guarantee. Every other vault finding is a real defect.
+                vault_unverified = [f for f in vault_findings
+                                    if "no-coverage-row" in f]
+                findings += [f.replace("reputation:", "reputation:vault:")
+                             for f in vault_findings
+                             if "no-coverage-row" not in f]
+    except (RuntimeError, ValueError, OSError) as exc:
+        findings.append(f"reputation:vault: the reader refused the local vault: {exc}")
     for f in findings:
         print(f, file=sys.stderr)
     if findings:
         print(f"reputation_standing_gate: {len(findings)} finding(s)", file=sys.stderr)
         return 1
-    c = doc["header"]["counts"]
-    print(f"reputation_standing_gate: PASS — consumed {c['rows']} standing row(s) "
-          f"over {c['captures']} committed capture(s); {c['observed']} observed, "
-          f"{c['unobserved']} not observed on this dump; every derived value "
-          f"checked against ceiling/value/floor; capture age unrecorded, never a clock")
+    c = fixture_doc["header"]["counts"]
+    if vault:
+        unverified_note = (
+            "; host-unverified: the vault holds no unobserved row, so the "
+            "unknown-labelling check ran fixture-only this run"
+            if vault_unverified else "")
+        print(f"reputation_standing_gate: PASS — fixture oracle consumed "
+              f"{c['rows']} standing row(s) over {c['captures']} fixture capture(s) "
+              f"({c['observed']} observed, {c['unobserved']} not observed on this "
+              f"dump); local vault oracle ran over {len(vault)} live capture(s) under a verified import stamp, "
+              f"structural checks clean, its counts unpinned{unverified_note}; every derived value "
+              f"checked against ceiling/value/floor; capture age unrecorded, "
+              f"never a clock")
+    else:
+        print(f"reputation_standing_gate: PASS — fixture oracle consumed "
+              f"{c['rows']} standing row(s) over {c['captures']} fixture capture(s) "
+              f"({c['observed']} observed, {c['unobserved']} not observed on this "
+              f"dump); local-vault-oracle: SKIPPED — no {CAPTURE_GLOB} under "
+              f"{oracle_root}/ on this checkout (character state is local-only, "
+              f"never repo-tracked); unverified this run: the derivation, tier-"
+              f"bounds and unknown-labelling checks over live captures")
     return 0
 
 
