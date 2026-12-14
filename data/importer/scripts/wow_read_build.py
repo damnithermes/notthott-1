@@ -463,11 +463,14 @@ _R_ITEMS_TYPES = {
     'source_table': 'TEXT', 'source_id': 'INTEGER', 'built_at': 'TEXT',
     'max_durability': 'INTEGER',
 }
-# The one declared column a model built before the extract existed cannot
-# have, and the one this build adds additively in place
-# (`_ensure_item_durability_column`). Its absence in an existing model is
-# stale-by-shape, named as such by --check-bindings, never a silent pass:
-# every other declared column must actually be there.
+# The declared columns a model built before their inputs existed cannot
+# have, and which this build adds additively in place (`_ensure_item_...
+# _column`). Their absence in an existing model is stale-by-shape, named
+# as such by --check-bindings, never a silent pass: every other declared
+# column must actually be there. (`wowhead_forever_page` used to be here;
+# the citation removal (t_0f5749e6) RETIRED it instead — models that carry
+# it get the column dropped by the same migration, never kept as dead
+# shape.)
 _ADDITIVE_COLUMNS = frozenset({'max_durability'})
 
 
@@ -533,8 +536,8 @@ def _fixture_read_db(root, item_ids, durability):
     """A temp read model in exactly the declared shape, joined like the build.
 
     The join is the build's own rule stated once: every KB item id gets its
-    `r_items` row, `max_durability` is the extract's value or NULL. Nothing
-    here invents a value and nothing drops a row.
+    `r_items` row and `max_durability` is the extract's value or NULL.
+    Nothing here invents a value and nothing drops a row.
     """
     root = Path(root)
     root.mkdir(parents=True, exist_ok=True)
@@ -845,6 +848,7 @@ def _check_bindings_mode(path_arg) -> int:
         return 0
     # No path: prove the declared shape on a temp fixture model, and prove
     # each varying read actually moves the answer (the ah_history pattern).
+    varying = 0
     with tempfile.TemporaryDirectory() as tmp:
         root = Path(tmp)
         one = _fixture_read_db(root / 'one', [868], {868: 105})
@@ -859,6 +863,7 @@ def _check_bindings_mode(path_arg) -> int:
                                     {868: 105, 19019: 125})
         assert _fixture_durability(two_rows) == {868: 105, 19019: 125}, \
             'durability_extract is bound to a constant'
+        varying += 2
         # durability_manifest varies: a sha mismatch refuses the join.
         bad_csv, bad_manifest = _write_extract_fixture(
             root / 'bad', [(868, 'Ardent Custodian', 2, 4, 21, 43, 38, 105)],
@@ -869,13 +874,14 @@ def _check_bindings_mode(path_arg) -> int:
             pass
         else:
             raise AssertionError('durability_manifest is bound to a constant')
+        varying += 1
         # Shape: the fixture model is exactly the declared r_items columns,
         # and its meta carries every declared durability stamp key.
         gaps = _db_shape_gaps(two_rows)
         assert not gaps['missing_hard'] and not gaps['missing_additive'] \
             and not gaps['meta_missing'], f'fixture shape drifted: {gaps}'
-    print('check-bindings: PASS declared r_items shape verified on a '
-          'fixture model; 3 varying read(s) reach the answer')
+    print(f'check-bindings: PASS declared r_items shape verified on a '
+          f'fixture model; {varying} varying read(s) reach the answer')
     return 0
 
 
@@ -1622,20 +1628,36 @@ def _ensure_quest_place_columns(dst):
 
 
 def _ensure_item_durability_column(dst):
-    """Add `r_items.max_durability` to a model that predates it.
+    """Reconcile an older model's `r_items` shape with the declared one.
 
     A full build recreates `r_items` from the DDL, but `--tables items`
     against an older model copies that model and rewrites the group, so the
-    column (and the view over it) has to exist before the copy loop writes
-    twelve values into an eleven-column table.
+    declared columns have to exist — and the RETIRED citation column must
+    be gone — before the copy loop writes twelve values positionally. The
+    retired column (`wowhead_forever_page`, dropped by the owner's
+    citation ruling, t_0f5749e6) is removed in place: SQLite refuses to
+    drop a column a view references, so the view dies first and is
+    rebuilt from the surviving columns.
     """
     columns = {row[1] for row in dst.execute('PRAGMA table_info(r_items)')}
-    if columns and 'max_durability' not in columns:
+    if not columns:
+        return
+    view_stale = False
+    if 'wowhead_forever_page' in columns:
+        dst.execute('DROP VIEW IF EXISTS v_items')
+        dst.execute('ALTER TABLE r_items DROP COLUMN wowhead_forever_page')
+        columns.discard('wowhead_forever_page')
+        view_stale = True
+    added = False
+    if 'max_durability' not in columns:
         dst.execute('ALTER TABLE r_items ADD COLUMN max_durability INTEGER')
+        added = True
+    if added or view_stale:
         dst.execute('DROP VIEW IF EXISTS v_items')
         dst.execute('CREATE VIEW v_items AS SELECT id,name,item_class,quality,'
                     'sell_price_copper,starts_quest,wowhead,source_db,'
-                    'source_table,source_id,built_at,max_durability FROM r_items')
+                    'source_table,source_id,built_at,max_durability '
+                    'FROM r_items')
 
 
 def _load_zones(dst, src, built):

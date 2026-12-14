@@ -1312,7 +1312,10 @@ macro_rules! kb_absent {
 
 /// Builds an `Item` from raw row values. NULL becomes `Absent` with a
 /// sentence; recorded zero stays `Answered(0)`; the durability extract's
-/// stamp is its meta pins, never the KB row's.
+/// stamp is its meta pins, never the KB row's. The `wowhead` URL stays a
+/// KB answer in the model — the owner ruling of 2026-12-14 (§2, no
+/// Wowhead citations) has the renderer stop emitting it, never the model
+/// stop reading it.
 #[allow(clippy::too_many_arguments)]
 fn row_to_item(
     pins: &ExtractPins,
@@ -1374,6 +1377,10 @@ fn row_to_item(
             reason: "the CMaNGOS durability extract names no durability for this item",
         },
     };
+    // The KB's URL stays the KB's answer in the model. The renderer no
+    // longer emits it (owner ruling §2); the page gate refuses any
+    // wowhead.com href that leaks onto an item page.
+    let wowhead = kb_field!("wowhead", wowhead, kb_str);
     Item {
         id,
         name: kb_field!("name", name, kb_str),
@@ -1381,7 +1388,7 @@ fn row_to_item(
         quality: kb_field!("quality", quality, kb_str),
         sell_price_copper: kb_field!("sell_price_copper", sell_price_copper, kb_int_val),
         starts_quest: kb_field!("starts_quest", starts_quest, kb_int_val),
-        wowhead: kb_field!("wowhead", wowhead, kb_str),
+        wowhead,
         max_durability,
     }
 }

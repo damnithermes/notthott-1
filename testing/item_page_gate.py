@@ -160,7 +160,8 @@ def model_stamps(model: Path):
 
 
 def check_pages(dist: Path, stamps: tuple):
-    """B5/B6/B7/B8/B10/B11/B15 over the fresh render."""
+    """B5/B6/B7/B8/B10/B11/B15 over the fresh render, plus the
+    no-wowhead-citations rule (t_0f5749e6)."""
     built_at, kb_build = stamps
     for id_ in sorted(int(p.name) for p in (dist / "item").iterdir()):
         page = Page(dist / "item" / str(id_) / "index.html")
@@ -198,6 +199,16 @@ def check_pages(dist: Path, stamps: tuple):
                     f"item {id_}: the {field} absence sentence is {sentence!r}, not the field-naming sentence",
                 )
 
+        # The citation removal (t_0f5749e6, owner ruling §2 in
+        # docs/decisions/2026-12-14-owner-directives-late.md): NO item page
+        # carries a wowhead.com reference — not a link, not a mention. This
+        # is the removal's own guard: a regression to citations must not be
+        # able to ship silently.
+        if "wowhead.com" in page.raw:
+            fail("no-wowhead-citations",
+                 f"item {id_}: a wowhead.com reference renders — the owner "
+                 "ruling removed the citations outright")
+
         # B8: server-tier fields carry their pins — the extract pins for
         # extract-sourced fields (licence + upstream), the dataset pins for
         # overlay-sourced fields (version + commit) — and every server field
@@ -221,11 +232,15 @@ def check_pages(dist: Path, stamps: tuple):
 
         # B6: the page names the model's stamps AND the source filename in
         # visible text (refuted once for attribute-only provenance — the
-        # rule now demands the name, and the plant scrubs it).
+        # rule now demands the name, and the plant scrubs it). A page with
+        # no answered cell has no row-level source to name: the header's
+        # model stamps are all it carries (the filler items' only KB answer
+        # was the Wowhead URL, gone with the citations — t_0f5749e6).
         joined = " ".join(page.texts)
         if built_at not in joined or kb_build not in joined:
             fail("visible-source", f"item {id_}: page text must name built_at and KB build")
-        if "source: wow_forever.db" not in joined:
+        if any("data-value" in attrs for attrs in page.attrs) \
+                and "source: wow_forever.db" not in joined:
             fail("visible-source", f"item {id_}: visible text must name the source filename")
 
         # B10: no host paths, no relative age, no clock.
@@ -417,6 +432,18 @@ def plant_page(rule: str, page_html: str) -> str:
         return re.sub(
             r'<td colspan="5" class="absent" data-field="quest_drop_sources"[^>]*>.*?</td>',
             "", page_html, count=1, flags=re.DOTALL)
+    if rule == "no-wowhead-citations":
+        # The exact pre-removal render: the citation as the renderer used
+        # to emit it, stamped like every other row — the lie the removal
+        # guard exists to catch, on whichever page the scenario hands in.
+        built = re.search(r'data-built-at="([^"]+)"', page_html).group(1)
+        row = ('<tr><th scope="row">Wowhead</th><td data-field="wowhead" '
+               'data-value="https://www.wowhead.com/item=869" '
+               'data-source="wow_forever.db/items/869" '
+               f'data-built-at="{built}" data-tier="kb" >'
+               'https://www.wowhead.com/item=869 <small class="src">'
+               'source: wow_forever.db/items/869</small></td></tr>')
+        return page_html.replace("</table>", row + "</table>", 1)
     if rule == "external-resources":
         anchor = "</main>" if "</main>" in page_html else "</body>"
         return page_html.replace(anchor, f'<script src="https://cdn.example/x.js"></script>{anchor}', 1)
@@ -485,6 +512,10 @@ def self_test(dist: Path, expected_rows: list, expected_skipped: int):
          lambda: plant_page("drop-sources", read_pristine("item/868/index.html"))),
         ("drop-sources", "item/869/index.html",
          lambda: plant_page("drop-sources", read_pristine("item/869/index.html"))),
+        # The citation removal (t_0f5749e6): a page that grows a Wowhead
+        # citation again — the exact pre-removal render — must die by name.
+        ("no-wowhead-citations", "item/869/index.html",
+         lambda: plant_page("no-wowhead-citations", read_pristine("item/869/index.html"))),
         ("visible-source", "item/872/index.html",
          lambda: plant_page("visible-source", read_pristine("item/872/index.html"))),
         ("external-resources", "item/872/index.html",

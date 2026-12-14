@@ -12,6 +12,8 @@ lineage for the model's build dies by value, not by review.
 
 import os
 import sys
+import json
+import hashlib
 import tempfile
 import shutil
 import sqlite3
@@ -355,6 +357,11 @@ def main():
     os.utime(durability_csv, (FIXTURE_EPOCH, FIXTURE_EPOCH))
     os.utime(source_json, (FIXTURE_EPOCH, FIXTURE_EPOCH))
 
+    # The Wowhead Forever citation-coverage input died with the citations
+    # (owner ruling §2, docs/decisions/2026-12-14-owner-directives-late.md;
+    # card t_0f5749e6). The fixture writes none; the item pages cite
+    # nothing and the gates refuse any wowhead.com href that appears.
+
     # ------------------------------------------------------------------
     # The quest-only-drop overlay's three fixture inputs: the pinned
     # polestar clone (item_source.jsonl + datapackage.json + object.jsonl),
@@ -365,7 +372,6 @@ def main():
     # exercised on CI by production code, never by a fixture fake. Every
     # file's mtime is pinned to FIXTURE_EPOCH: `built_at` is the input's
     # own recorded time, and a sampled wall clock would poison it.
-    import json
 
     def pinned_write(path, text):
         path.parent.mkdir(parents=True, exist_ok=True)

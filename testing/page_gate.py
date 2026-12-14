@@ -212,6 +212,14 @@ def check_item_pages(dist: Path, expected: dict, fixture_traps: bool = True):
         if RELATIVE_AGE.search(page.raw):
             fail("no-clock", f"item {id_}: a relative-age phrase is a clock read")
 
+        # The citation removal (t_0f5749e6, owner ruling §2 in
+        # docs/decisions/2026-12-14-owner-directives-late.md): NO item page
+        # carries a wowhead.com reference — the removal's own guard.
+        if "wowhead.com" in page.raw:
+            fail("no-wowhead-citations",
+                 f"item {id_}: a wowhead.com reference renders — the owner "
+                 "ruling removed the citations outright")
+
         # B11: hostile characters parse as text (checked concretely on 874,
         # a fixture trap row).
         if id_ == 874 and fixture_traps:
@@ -790,6 +798,18 @@ def plant(page_html: str, rule: str) -> str:
         return page_html.replace("</main>", "<p>3 days old</p></main>")
     if rule == "escaping":
         return page_html.replace("&lt;v2&gt;", "<v2>")
+    if rule == "no-wowhead-citations":
+        # The exact pre-removal render: the citation as the renderer used
+        # to emit it, stamped like every other row — the lie the removal
+        # guard exists to catch.
+        built = re.search(r'data-built-at="([^"]+)"', page_html).group(1)
+        row = ('<tr><th scope="row">Wowhead</th><td data-field="wowhead" '
+               'data-value="https://www.wowhead.com/item=869" '
+               'data-source="wow_forever.db/items/869" '
+               f'data-built-at="{built}" data-tier="kb" >'
+               'https://www.wowhead.com/item=869 <small class="src">'
+               'source: wow_forever.db/items/869</small></td></tr>')
+        return page_html.replace("</table>", row + "</table>", 1)
     if rule == "visible-source":
         return re.sub(r"KB build [\w.]+", "KB build", page_html, count=1)
     if rule == "goldens":
@@ -884,6 +904,9 @@ def self_test(dist: Path):
         "no-clock": item_dir / "872/index.html",
         "escaping": item_dir / "874/index.html",
         "visible-source": item_dir / "872/index.html",
+        # t_0f5749e6: the citations are gone outright — a page that grows
+        # one back (the exact pre-removal render) must die by name.
+        "no-wowhead-citations": item_dir / "869/index.html",
         "spell-provenance-completeness": spell_dir / "501/index.html",
         "spell-absence-sentences": spell_dir / "501/index.html",
         "recipe-lineage-verbatim": spell_dir / "500/index.html",
