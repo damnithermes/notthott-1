@@ -88,7 +88,8 @@ def build_fixture(root: Path):
 
 def render(model: Path, out: Path) -> str:
     proc = subprocess.run(
-        ["cargo", "run", "--quiet", "--locked", "--", "--read-model", str(model), "--out", str(out)],
+        ["cargo", "run", "--quiet", "--locked", "--", "--read-model", str(model), "--out", str(out),
+         "--professions-map", str(REPO / "testing" / "fixtures" / "professions" / "SkillLine-fixture.csv")],
         cwd=REPO / "site/render",
         capture_output=True,
         text=True,
@@ -1053,6 +1054,213 @@ def check_pages(dist: Path, expected: dict):
     check_quest_pages(dist, expected)
     check_search_index(dist, expected)
     check_search_pages(dist)
+    check_visitor_pages(dist)
+
+
+VISITOR_STORE_KEY = "notthott.character.v1"
+
+VISITOR_HARNESS = """
+const fs = require('fs');
+const payload = JSON.parse(fs.readFileSync(process.argv[2], 'utf8'));
+function makeEnv(storage, fetchLog, fetchImpl) {
+  const els = {};
+  function stub(id) {
+    return els[id] || (els[id] = { addEventListener: function () {},
+      hidden: false, value: '', innerHTML: '', textContent: '', style: {} });
+  }
+  globalThis.document = { getElementById: stub };
+  globalThis.window = {};
+  globalThis.localStorage = {
+    getItem: function (k) {
+      return Object.prototype.hasOwnProperty.call(storage, k) ? storage[k] : null;
+    },
+    setItem: function (k, v) {
+      if (storage.__fail) {
+        const e = new Error('quota exceeded');
+        e.name = 'QuotaExceededError';
+        throw e;
+      }
+      storage[k] = String(v);
+    },
+    removeItem: function (k) { delete storage[k]; }
+  };
+  globalThis.fetch = function (url, opts) {
+    fetchLog.push({ url: url, method: (opts && opts.method) || 'GET' });
+    return fetchImpl(url, opts);
+  };
+  eval(payload.script);
+  return { els: els, ntt: NTT_CHAR };
+}
+function codeOf(fn) {
+  try { fn(); return null; } catch (e) { return e.nttCode || null; }
+}
+const sleep = (ms) => new Promise((r) => setTimeout(r, ms));
+(async function () {
+  const results = {};
+  const fetchLog = [];
+  const okJson = (url) => Promise.resolve({
+    ok: true,
+    json: () => Promise.resolve(url.endsWith('item-names.json') ? payload.names : payload.profs)
+  });
+
+  // ---- the happy path: the committed NotthottDB-rooted fixture imports,
+  // stores, renders both characters, joins names, and never writes. ----
+  const storage = {};
+  const env = makeEnv(storage, fetchLog, okJson);
+  const st = env.ntt.importText(payload.fixtureLua, 'Notthott-fixture.lua');
+  await sleep(30);
+  env.ntt.renderSurface();
+  const keys = Object.keys(st.characters).sort();
+  results.imported = keys;
+  results.storedKey = Object.keys(storage).indexOf('notthott.character.v1') >= 0;
+  const surf1 = env.els['ntt-surface'].innerHTML;
+  results.headerName = surf1.indexOf('Douglas Falcon') >= 0;
+  results.originStamped = surf1.indexOf('data-origin="visitor"') >= 0;
+  results.noTier = surf1.indexOf('data-tier') < 0 && surf1.indexOf('data-source') < 0;
+  results.profJoined = surf1.indexOf('Alchemy') >= 0;
+  results.knownItemLinked = surf1.indexOf('href="/item/270099/"') >= 0;
+  results.unknownItemNamed = /the KB records no name for item \\d+/.test(surf1);
+  results.absentSection = surf1.indexOf('Not captured — your dump holds no bags block') >= 0;
+  // the other fixture character: empty tables render "none", not "not captured"
+  const other = keys.find((k) => k !== st.selected) || keys[0];
+  st.selected = other;
+  env.ntt.renderSurface();
+  const surf2 = env.els['ntt-surface'].innerHTML;
+  results.emptySection = surf2.indexOf('None — your dump captured no completed quests') >= 0;
+  env.ntt.clear();
+  results.cleared = Object.keys(storage).length === 0;
+  results.fetchMethods = fetchLog.map((f) => f.method);
+
+  // ---- refusals, each by name ----
+  results.badRoot = codeOf(() =>
+    env.ntt.importText('FooDB = {["characters"]={}}', null));
+  results.notATable = codeOf(() => env.ntt.importText('HermesAddonDB = 5', null));
+  results.unparseable = codeOf(() => env.ntt.importText('HermesAddonDB = {', null));
+  results.noCharacters = codeOf(() =>
+    env.ntt.importText('HermesAddonDB = {["characters"]={}}', null));
+  results.tooManyCharacters = codeOf(() => {
+    let s = 'HermesAddonDB = {["characters"]={' +
+      Array.from({ length: 201 }, (_, i) => '["C' + i + '-1"]={}').join(',') + '}}';
+    env.ntt.importText(s, null);
+  });
+  results.tooLarge = codeOf(() =>
+    env.ntt.importText('x'.repeat(16 * 1024 * 1024 + 1), null));
+  results.overCapProjection = codeOf(() => {
+    const big = Buffer.alloc(320 * 1024, 7).toString('base64');
+    const lua = 'HermesAddonDB = {["characters"]={["Big-1"]={["character"]={["name"]="Big"}}},' +
+      '["export"]={["schema"]=3,["Big-1"]={["character"]={["name"]="Big"},' +
+      '["questsCompleted"]="' + big + '"}}}';
+    env.ntt.importText(lua, null);
+  });
+
+  // ---- quota: a refused write leaves the prior stored state intact ----
+  const storage2 = { 'notthott.character.v1': '{"schema":1}', __fail: true };
+  const env2 = makeEnv(storage2, [], okJson);
+  results.quota = codeOf(() => env2.ntt.importText(payload.fixtureLua, null));
+  results.quotaPreserved = storage2['notthott.character.v1'] === '{"schema":1}';
+
+  // ---- zero network writes across the whole battery ----
+  results.noWrites = fetchLog.every((f) => f.method === 'GET');
+  console.log(JSON.stringify(results));
+})();
+"""
+
+
+def check_visitor_pages(dist: Path):
+    """The visitor surface (/character/): zero server-side user data is
+    the hard rule, so the rules are about what the page may never do.
+    (a) it performs no network write — no POST form, no beacon, no XHR,
+    and every fetch call is an explicit GET; it never writes a cookie (a
+    cookie rides every request to the static server and the owner's NPM —
+    the brief proved that mechanism). (b) it stamps nothing as game data:
+    the page carries no data-tier/data-source anywhere; visitor values
+    carry data-origin="visitor". (c) the import reader refuses by name —
+    and that is behaviour, not a comment: the shipped script runs in node
+    over the committed fixture and hostile inputs, and every named
+    refusal, the empty-table rule, the absent-section rule, the clear
+    path and the zero-write property must hold in the run."""
+    page = dist / "character" / "index.html"
+    if not page.is_file():
+        fail("visitor-page-exists", "the render holds no /character/ page")
+    raw = page.read_text()
+    if re.search(r"method\s*=\s*[\"']post", raw, re.I):
+        fail("visitor-no-network-write", "the visitor page carries a POST form")
+    if "sendBeacon" in raw or "XMLHttpRequest" in raw:
+        fail("visitor-no-network-write", "the visitor page carries a beacon/XHR write path")
+    if "document.cookie" in raw:
+        fail("visitor-no-network-write",
+             "the visitor page touches document.cookie — a cookie is "
+             "transmitted to the static server on every request")
+    if raw.count("fetch(") != raw.count("method: 'GET'"):
+        fail("visitor-no-network-write",
+             "a fetch call on the visitor page is not an explicit GET")
+    if "data-tier" in raw or "data-source" in raw:
+        fail("visitor-provenance",
+             "the visitor page stamps a value with game-data provenance — "
+             "visitor state is tier-less and never carries data-tier/data-source")
+    if 'data-origin="visitor"' not in raw:
+        fail("visitor-provenance",
+             "the visitor page never stamps its values data-origin=\"visitor\"")
+    scripts = re.findall(r"<script>(.*?)</script>", raw, re.DOTALL)
+    script = next((s for s in scripts if "NTT_CHAR" in s), None)
+    if script is None:
+        fail("visitor-refusals", "the visitor page carries no visitor code to execute")
+    check_visitor_behaviour(script, dist)
+
+
+def check_visitor_behaviour(script: str, dist: Path):
+    fixture = REPO / "testing" / "fixtures" / "dumps" / "Notthott-fixture.lua"
+    if not fixture.is_file():
+        fail("visitor-refusals", "the committed NotthottDB fixture is missing")
+    names_path = dist / "item-names.json"
+    profs_path = dist / "professions.json"
+    if not names_path.is_file() or not profs_path.is_file():
+        fail("visitor-refusals", "the KB join assets (item-names.json/professions.json) are missing")
+    names = json.loads(names_path.read_text())
+    # The fixture's own item ids are not in the fixture KB, so the LINK
+    # path would never execute; inject one joined name to exercise it.
+    names = dict(names)
+    names["270099"] = "Magister Cowl"
+    want = {
+        "imported": ["Douglas-6796", "Elan-6796"],
+        "storedKey": True,
+        "headerName": True,
+        "originStamped": True,
+        "noTier": True,
+        "profJoined": True,
+        "knownItemLinked": True,
+        "unknownItemNamed": True,
+        "absentSection": True,
+        "emptySection": True,
+        "cleared": True,
+        "badRoot": "dump_unknown_root",
+        "notATable": "dump_not_a_table",
+        "unparseable": "dump_unparseable",
+        "noCharacters": "dump_no_characters",
+        "tooManyCharacters": "dump_too_many_characters",
+        "tooLarge": "dump_too_large",
+        "overCapProjection": "projection_too_large",
+        "quota": "storage_quota_exceeded",
+        "quotaPreserved": True,
+        "noWrites": True,
+    }
+    out = json.loads(run_node_harness(
+        VISITOR_HARNESS,
+        {"script": script, "fixtureLua": fixture.read_text(),
+         "names": names, "profs": json.loads(profs_path.read_text())},
+        "visitor-refusals"))
+    for field, expect in want.items():
+        got = out.get(field)
+        if got != expect:
+            fail("visitor-refusals",
+                 f"the shipped visitor code returned {field}={got!r}, the "
+                 f"contract requires {expect!r} — import honesty is "
+                 f"behaviour and must be run, not assumed")
+    for method in out["fetchMethods"]:
+        if method != "GET":
+            fail("visitor-no-network-write",
+                 f"the visitor surface issued a {method} — the static "
+                 f"server takes no writes and the page must never try")
 
 
 def plant(page_html: str, rule: str) -> str:
@@ -1315,6 +1523,42 @@ def self_test(dist: Path):
         page_path.write_text(plant(pristine[page_path], rule))
         refuse(rule, rule)
         page_path.write_text(pristine[page_path])
+
+    # ---- the visitor surface rules ----
+    visitor = dist / "character" / "index.html"
+    pristine_visitor = visitor.read_text()
+    # visitor-page-exists: the page must exist to be caught, then die.
+    shutil.rmtree(dist / "character")
+    refuse("visitor-page-exists", "visitor-page-exists")
+    visitor.parent.mkdir(parents=True, exist_ok=True)
+    # visitor-no-network-write #1: a conjured POST fetch rides in and dies.
+    visitor.write_text(pristine_visitor.replace(
+        "var NTT_CHAR = (function () {",
+        "fetch('/probe', { method: 'POST' });\nvar NTT_CHAR = (function () {", 1))
+    refuse("visitor-no-network-write", "visitor-no-network-write (POST fetch)")
+    # visitor-no-network-write #2: a cookie write — the exact mechanism the
+    # discovery brief proved transmits state to the server on every request.
+    visitor.write_text(pristine_visitor.replace(
+        "var NTT_CHAR = (function () {",
+        "document.cookie = 'notthott_probe=1';\nvar NTT_CHAR = (function () {", 1))
+    refuse("visitor-no-network-write", "visitor-no-network-write (cookie)")
+    # visitor-provenance #1: a visitor value stamped as a game-data tier —
+    # the exact lie the tier-less rule exists to catch.
+    visitor.write_text(pristine_visitor.replace(
+        'data-origin="visitor"', 'data-tier="client"', 1))
+    refuse("visitor-provenance", "visitor-provenance (tier stamp)")
+    # visitor-provenance #2: the visitor stamp is gone entirely — values
+    # render with no origin at all.
+    visitor.write_text(pristine_visitor.replace('data-origin="visitor"', ""))
+    refuse("visitor-provenance", "visitor-provenance (stamp removed)")
+    # visitor-refusals: the root-global check is dropped — any dump opens,
+    # and the named refusal dies with it. The behavioural harness must
+    # notice (a sentence check would not: the rest of the reader is honest).
+    visitor.write_text(pristine_visitor.replace(
+        "if (root !== 'HermesAddonDB' && root !== 'NotthottDB') {",
+        "if (false) {", 1))
+    refuse("visitor-refusals", "visitor-refusals (root check dropped)")
+    visitor.write_text(pristine_visitor)
     # spell-page-count: a page for 506 must exist to be caught, then die.
     ghost = spell_dir / "506"
     ghost.mkdir()
@@ -1549,8 +1793,9 @@ def main():
         check_quest_pages(dist, expected, fixture_traps=False)
         check_search_index(dist, expected)
         check_search_pages(dist)
+        check_visitor_pages(dist)
         print("PAGE_GATE OK supplied tree: item/spell/quest provenance, absence, "
-              "stamps, search index, search shell all green")
+              "stamps, search index, search shell, visitor surface all green")
         return
 
     # A root unique to THIS run: two runs on one shared fixed path destroy
@@ -1607,6 +1852,7 @@ def main():
             check_quest_pages(dist, expected, fixture_traps=False)
             check_search_index(dist, expected)
             check_search_pages(dist)
+            check_visitor_pages(dist)
             print("PAGE_GATE OK supplied-tree pass over the same fixture tree: "
                   "the supplied mode's rules run green there too")
         print("PAGE_GATE OK provenance, absence, escaping, lineage, routes, search, goldens all green")
