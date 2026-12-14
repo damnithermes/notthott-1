@@ -1153,6 +1153,30 @@ const sleep = (ms) => new Promise((r) => setTimeout(r, ms));
     env.ntt.importText(lua, null);
   });
 
+  // ---- the positive corpus, by name ----
+  // A REAL capture whose arrays carry bare boolean/nil elements (addon
+  // 0.20.0, legacy.discovery.readings = {0,{},false,}) must IMPORT — the
+  // defect class that shipped green because the battery only exercised
+  // refusal paths (fry, t_a8f97447 F1). The element-position branch of
+  // the reader parses them like the reference: a bare word is a key only
+  // when '=' follows, never consuming the word first.
+  const envB = makeEnv({}, fetchLog, okJson);
+  const stB = envB.ntt.importText(payload.booleanLua, 'HermesAddon.lua');
+  results.booleanArrayImported = Object.keys(stB.characters).sort();
+
+  // The schema lie: an export block declaring any schema but 3 is a NAMED
+  // refusal (export-schema-unsupported), never a silent render of the
+  // block's fabricated header over the real full-dump character (F2).
+  results.schemaLie = codeOf(() =>
+    envB.ntt.importText(payload.schemaLieLua, null));
+
+  // The empty state, by execution not by source bytes (fry F4): a fresh
+  // browser with no stored state renders the not-stored sentence.
+  const envC = makeEnv({}, [], okJson);
+  envC.ntt.renderSurface();
+  results.emptyState = envC.els['ntt-surface'].innerHTML
+    .indexOf('No character state stored') >= 0;
+
   // ---- quota: a refused write leaves the prior stored state intact ----
   const storage2 = { 'notthott.character.v1': '{"schema":1}', __fail: true };
   const env2 = makeEnv(storage2, [], okJson);
@@ -1163,6 +1187,43 @@ const sleep = (ms) => new Promise((r) => setTimeout(r, ms));
   results.noWrites = fetchLog.every((f) => f.method === 'GET');
   console.log(JSON.stringify(results));
 })();
+"""
+
+# The full positive corpus (t_c17e99b5): every real capture in the
+# operator's attachment set must import through the shipped reader —
+# 0 refusals, every character projected. The refusal-path battery alone
+# shipped the boolean-array defect green; this is the hole it closed.
+CORPUS_HARNESS = """
+const fs = require('fs');
+const payload = JSON.parse(fs.readFileSync(process.argv[2], 'utf8'));
+function makeEnv(storage) {
+  globalThis.document = { getElementById: () => ({ addEventListener(){},
+    hidden: false, value: '', innerHTML: '', textContent: '', style: {} }) };
+  globalThis.window = {};
+  globalThis.localStorage = {
+    getItem: (k) => (k in storage ? storage[k] : null),
+    setItem: (k, v) => { storage[k] = String(v); },
+    removeItem: (k) => { delete storage[k]; },
+  };
+  globalThis.fetch = () => Promise.resolve({ ok: true, json: () => Promise.resolve({}) });
+  eval(payload.script);
+  return NTT_CHAR;
+}
+const rows = [];
+let totalChars = 0, okCount = 0;
+for (const [name, text] of payload.files) {
+  try {
+    const env = makeEnv({});
+    const st = env.importText(text, name);
+    const n = Object.keys(st.characters).length;
+    totalChars += n;
+    okCount += 1;
+    rows.push({ file: name, ok: true, characters: n });
+  } catch (e) {
+    rows.push({ file: name, ok: false, code: e.nttCode || ('CRASH: ' + e.message) });
+  }
+}
+console.log(JSON.stringify({ okCount: okCount, totalChars: totalChars, rows: rows }));
 """
 
 
@@ -1212,6 +1273,17 @@ def check_visitor_behaviour(script: str, dist: Path):
     fixture = REPO / "testing" / "fixtures" / "dumps" / "Notthott-fixture.lua"
     if not fixture.is_file():
         fail("visitor-refusals", "the committed NotthottDB fixture is missing")
+    # The positive corpus, pinned as fixtures (t_c17e99b5): a REAL capture
+    # whose arrays carry bare boolean/nil elements — the exact shape the
+    # shipped reader once refused (4 of 57 captures, fry's F1) — and the
+    # tampered-schema capture, an export block declaring schema 99 (F2).
+    # Both are fixtures, not prose: the harness RUNS the reader over them.
+    boolean_fixture = REPO / "testing" / "fixtures" / "dumps" / "HermesAddon-boolean-array.lua"
+    schema_lie_fixture = REPO / "testing" / "fixtures" / "dumps" / "Notthott-fixture-schema-99.lua"
+    if not boolean_fixture.is_file() or not schema_lie_fixture.is_file():
+        fail("visitor-refusals",
+             "the positive-corpus fixtures (boolean-array capture, "
+             "schema-99 tampered capture) are missing")
     names_path = dist / "item-names.json"
     profs_path = dist / "professions.json"
     if not names_path.is_file() or not profs_path.is_file():
@@ -1242,11 +1314,16 @@ def check_visitor_behaviour(script: str, dist: Path):
         "overCapProjection": "projection_too_large",
         "quota": "storage_quota_exceeded",
         "quotaPreserved": True,
+        "booleanArrayImported": ["Douglas-6796"],
+        "schemaLie": "export-schema-unsupported",
+        "emptyState": True,
         "noWrites": True,
     }
     out = json.loads(run_node_harness(
         VISITOR_HARNESS,
         {"script": script, "fixtureLua": fixture.read_text(),
+         "booleanLua": boolean_fixture.read_text(),
+         "schemaLieLua": schema_lie_fixture.read_text(),
          "names": names, "profs": json.loads(profs_path.read_text())},
         "visitor-refusals"))
     for field, expect in want.items():
@@ -1559,6 +1636,73 @@ def self_test(dist: Path):
         "if (false) {", 1))
     refuse("visitor-refusals", "visitor-refusals (root check dropped)")
     visitor.write_text(pristine_visitor)
+    # visitor-refusals #2 (t_c17e99b5 F2): the export-schema gate is
+    # dropped — a fabricated export block (schema 99) renders its own
+    # header over the real full-dump character, silently. The harness's
+    # schemaLie check must catch the lie by name.
+    visitor.write_text(pristine_visitor.replace(
+        "if (exRoot && exRoot.schema !== 3) {",
+        "if (false) {", 1))
+    refuse("visitor-refusals", "visitor-refusals (schema gate dropped)")
+    visitor.write_text(pristine_visitor)
+    # visitor-refusals #3 (t_c17e99b5 F1): the reader stops parsing bare
+    # boolean/nil ARRAY elements — the exact regression that refused 4 of
+    # the 57 real captures. The pinned HermesAddon-boolean-array fixture
+    # then refuses dump_unparseable and the harness goes red by name.
+    visitor.write_text(pristine_visitor.replace(
+        "if (text.startsWith('false', i)) { i += 5; return false; }",
+        "if (false) { }", 1))
+    refuse("visitor-refusals", "visitor-refusals (boolean element dropped)")
+    visitor.write_text(pristine_visitor)
+
+    # ---- the positive corpus, at full scale (host-local; t_c17e99b5) ----
+    # The 57 real captures live on the operator's host, not in git. When
+    # they are present, the shipped reader must import EVERY one of them —
+    # 0 refusals, every character projected. The committed fixtures above
+    # carry the check where the corpus cannot reach (CI); this run proves
+    # the whole corpus on the host that holds it.
+    corpus_dir = Path(os.environ.get(
+        "NOTTHOTT_CAPTURE_CORPUS",
+        str(Path.home() / ".hermes" / "attachments")))
+    if corpus_dir.is_dir():
+        captures = sorted(corpus_dir.glob("HermesAddon*.lua"))
+        if len(captures) < 50:
+            fail("visitor-corpus",
+                 f"the capture corpus holds {len(captures)} HermesAddon "
+                 "dumps, fewer than the 57 the format contract is grounded "
+                 "against — the pin shrank or the corpus moved")
+        visitor_scripts = re.findall(r"<script>(.*?)</script>",
+                                     pristine_visitor, re.DOTALL)
+        corpus_script = next((s for s in visitor_scripts
+                              if "NTT_CHAR" in s), None)
+        if corpus_script is None:
+            fail("visitor-corpus", "the visitor page carries no reader")
+        payload_files = [[c.name, c.read_text(encoding="utf-8")]
+                         for c in captures]
+        corpus = json.loads(run_node_harness(
+            CORPUS_HARNESS, {"script": corpus_script,
+                             "files": payload_files},
+            "visitor-corpus"))
+        refused = [r for r in corpus["rows"] if not r["ok"]]
+        if refused:
+            fail("visitor-corpus",
+                 f"{len(refused)} of {len(captures)} real captures refuse "
+                 "in the shipped reader: "
+                 + ", ".join(f"{r['file']}={r['code']}" for r in refused[:8])
+                 + " — every capture the format contract is grounded "
+                 "against must import")
+        if corpus["okCount"] != len(captures):
+            fail("visitor-corpus",
+                 f"the corpus harness imported {corpus['okCount']} of "
+                 f"{len(captures)} captures — a silent shortfall is still "
+                 "a refusal")
+        print(f"positive corpus: {corpus['okCount']}/{len(captures)} real "
+              f"captures import, {corpus['totalChars']} characters, "
+              "0 refusals")
+    else:
+        print("positive corpus: host corpus not present — the committed "
+              "boolean-array and schema-99 fixtures carry the check")
+
     # spell-page-count: a page for 506 must exist to be caught, then die.
     ghost = spell_dir / "506"
     ghost.mkdir()
@@ -1578,8 +1722,7 @@ def self_test(dist: Path):
 
     # The search rules, grown with the search capability. Each plant is the
     # exact lie its rule exists to catch.
-    import json
-
+    # (json is a module-level import; the corpus check above uses it.)
     search_path = dist / "search.json"
     pristine_search = search_path.read_text()
 

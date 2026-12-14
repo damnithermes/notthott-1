@@ -166,11 +166,20 @@ var NTT_CHAR = (function () {
           count();
           obj[key] = value();
         } else if (/[A-Za-z_]/.test(text[i])) {
-          var s = '';
-          while (i < n && /[A-Za-z0-9_]/.test(text[i])) s += text[i++];
-          ws();
-          if (text[i] === '=') {
-            i++;
+          // A bare word is a KEY only when '=' follows it — the check is a
+          // lookahead that never consumes the word (the reference reader,
+          // wow_character_sync.py, matches `name\s*=` the same way), so
+          // true/false/nil at ELEMENT position fall through to value()
+          // and parse as values. Real captures carry exactly that shape
+          // (legacy.discovery.readings = {0,{},false,} in addon 0.23.0).
+          var j = i;
+          while (j < n && /[A-Za-z0-9_]/.test(text[j])) j++;
+          var k2 = j;
+          while (k2 < n && (text[k2] === ' ' || text[k2] === '\t' ||
+                            text[k2] === '\r' || text[k2] === '\n')) k2++;
+          if (text[k2] === '=') {
+            var s = text.slice(i, j);
+            i = k2 + 1;
             count();
             obj[s] = value();
           } else {
@@ -344,9 +353,21 @@ var NTT_CHAR = (function () {
     }
     var exRoot = db.export && typeof db.export === 'object' && !Array.isArray(db.export)
       ? db.export : null;
+    // The export block is trusted only when it declares the schema the
+    // format contract names (addon/DUMP-FORMAT.md: schema 3, additive,
+    // addon >= 0.22.0). Any other value — including a missing one — is a
+    // NAMED refusal, never a silent render of the block's contents: a
+    // fabricated export block would otherwise paint its own header over
+    // the real full-dump character.
+    if (exRoot && exRoot.schema !== 3) {
+      refuse('export-schema-unsupported',
+        'the export block declares schema ' + String(exRoot.schema) +
+        ' — this reader reads schema 3 only (addon/DUMP-FORMAT.md)');
+    }
     var state = {
       schema: 1,
-      savedAt: Math.floor(Date.now() / 1000),
+      // No savedAt: a runtime clock must not generate a stored value (the
+      // founding determinism rule); storage shape is versioned separately.
       source: { filename: filename || null, addonVersion: null, clientBuild: null },
       characters: {},
       selected: null

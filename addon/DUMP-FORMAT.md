@@ -66,6 +66,16 @@ profession window is open) is present 49/175; `export` is present 121/175;
 
 `Export.lua` writes a lean, id-only projection beside the full blocks:
 
+- **The schema on the envelope is part of the contract.** A reader that
+  honours export-first accepts an export block ONLY when it declares
+  `schema = 3` — the one schema this contract names. Any other value
+  (a missing one included) is a named refusal
+  (`export-schema-unsupported: <value>`), never a silent render of the
+  block's contents: a fabricated export block would otherwise paint its
+  own header over the real full-dump character. An `export` block that is
+  absent entirely is the addon < 0.22.0 case — full-dump fallback, no
+  refusal.
+
 - `character` — 19 keys: `name, nameFull?, level, classToken, raceToken,
   faction, zone, subZone, mapID, x, y, moneyCopper, xp, xpMax, restedXp,
   bindLocation, maxQuests, realmId, clientBuild, addonVersion`.
@@ -109,6 +119,7 @@ vocabulary. Every failure is refused by name, never a crash:
 | top level not a table | — | `dump_not_a_table` |
 | `characters` missing/empty | — | `dump_no_characters` |
 | root global not accepted | — | `dump_unknown_root` (this contract) |
+| export block declares any schema but 3 | — | `export-schema-unsupported` — refused by name, never a silent render of the block's contents |
 | projected character > 256 KB, or total > 1 MB | — | `projection_too_large` — refused, never truncated |
 | browser storage refuses the write | — | `storage_quota_exceeded`; the previously stored state is preserved |
 
