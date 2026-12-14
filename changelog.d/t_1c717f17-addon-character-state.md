@@ -44,5 +44,9 @@
   must import, store, render (both characters, joined and linked names,
   absence and empty sentences), refuse all eight codes by name, preserve
   prior state on a quota refusal, delete on clear, and perform zero
-  non-GET requests. CAPABILITIES row "character & professions view"
-  flips to `shipped` at `/character/` (recipes stay honestly deferred).
+  non-GET requests. CAPABILITIES row "character state view" ships at
+  `/character/` — named apart from the register's "character & professions
+  view" row, which stays `not-yet`: the ask engine cannot answer
+  "what did I capture" without the visitor's own dump, and its
+  `/professions/` route is a different, still-unshipped product (recipes
+  stay honestly deferred).
