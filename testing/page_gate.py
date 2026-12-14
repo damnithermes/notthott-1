@@ -121,6 +121,18 @@ def expected_from_model(model: Path):
                 "where x.name is not null and x.name != '' order by x.id")]
     finally:
         conn.close()
+    # The linkable kinds — derived from the page sets the model names (the
+    # render set), never a literal: a kind is in the suggest index only if
+    # the renderer emits pages for it AND this model names at least one.
+    # The renderer's page surfaces today: items (named rows) and spells
+    # (named rows + recipe teaching spells); quests and npcs have no page
+    # surface, so they ride the index nowhere.
+    linkable = []
+    if item_ids:
+        linkable.append("item")
+    if spell_ids:
+        linkable.append("spell")
+    suggest = {k: v for k, v in suggest.items() if k in linkable}
     return {"item_ids": item_ids, "skipped": skipped, "spell_ids": spell_ids,
             "suggest": suggest}
 
@@ -371,18 +383,23 @@ RANK_PROBES = ("item", "salt", "filler", "868")
 
 
 def check_search_index(dist: Path, expected: dict):
-    """The suggest index is the model's FTS-joined suggest set, exactly
-    (B9/B12, grown by the search capability): per kind, the (id, name)
-    pairs the model's own rowid join names, ascending; kinds grouped in
-    the fixed order; and a URL only where a page exists — quest and NPC
-    rows carry `null`, never a link to a 404. The NAME is compared, not
-    just the id: fry's live proof swapped the quest/npc source tables and
-    every id and row count stayed honest while the page lied about what
-    the visitor reads."""
+    """The suggest index is the linkable kinds' FTS-joined suggest set,
+    exactly (B9/B12, grown by the search capability): per kind, the
+    (id, name) pairs the model's own rowid join names, ascending; kinds
+    grouped in the fixed order; and every entry carries a RESOLVABLE
+    url — the kind's page exists in this render and the url names it.
+    No stranded click — an entry the index cannot link is a stranded
+    click, and a link to a page that does not exist is the same defect
+    by another name. The NAME is compared, not just the id: fry's live
+    proof swapped the quest/npc source tables and every id and row
+    count stayed honest while the page lied about what the visitor
+    reads."""
     import json
 
     index = json.loads((dist / "search.json").read_text())
     for kind in SUGGEST_KIND_ORDER:
+        if kind not in expected["suggest"]:
+            continue
         got = [[e["id"], e["name"]] for e in index if e["kind"] == kind]
         want = expected["suggest"][kind]
         if got != want:
@@ -401,17 +418,26 @@ def check_search_index(dist: Path, expected: dict):
         fail("search-suggest", f"kind order {kinds[0]}… is not the fixed "
              f"{' < '.join(SUGGEST_KIND_ORDER)} order")
     for e in index:
-        if e["kind"] == "item":
-            want_url = f"/item/{e['id']}/"
-        elif e["kind"] == "spell":
-            want_url = f"/spell/{e['id']}/"
-        else:
-            want_url = None
+        if e["kind"] not in expected["suggest"]:
+            fail(
+                "search-suggest",
+                f"{e['kind']} {e['id']} rides the index but this render "
+                f"emits no {e['kind']} pages — an entry without a page "
+                f"surface is a stranded click",
+            )
+        want_url = f"/{e['kind']}/{e['id']}/"
         if e["url"] != want_url:
             fail(
                 "search-suggest",
-                f"{e['kind']} {e['id']} carries url {e['url']!r}, the model "
-                f"names {want_url!r} — a link a page does not back is a 404",
+                f"{e['kind']} {e['id']} carries url {e['url']!r}, the "
+                f"render names {want_url!r} — a null or wrong url is a "
+                f"stranded click",
+            )
+        if not (dist / e["url"].lstrip("/") / "index.html").is_file():
+            fail(
+                "search-suggest",
+                f"{e['kind']} {e['id']} links {e['url']!r} — no such page "
+                f"exists in the render",
             )
 
 
@@ -707,12 +733,14 @@ def self_test(dist: Path):
         sys.exit(1)
     print("planted search-suggest (dropped row): refused by name")
 
-    # search-suggest #2: a quest row grows a URL — a link to a page that
-    # does not exist is a 404, and the index must never hand one out.
+    # search-suggest #2: a quest row rides the index — a kind whose pages
+    # this render never emitted has no page to link, so the row is either
+    # a stranded click (null url) or a link to a 404. The pristine index
+    # carries no quest rows (that is the fix), so the plant INJECTS one.
     planted = json.loads(pristine_search)
-    for e in planted:
-        if e["kind"] == "quest":
-            e["url"] = "/quest/1/"
+    quest_row = dict(planted[0])
+    quest_row.update({"kind": "quest", "id": 1, "name": "Injected Quest", "url": "/quest/1/"})
+    planted.append(quest_row)
     search_path.write_text(json.dumps(planted))
     code = subprocess.run(
         [sys.executable, str(Path(__file__).resolve()), "--from-self-test"],
@@ -724,14 +752,29 @@ def self_test(dist: Path):
     print("planted search-suggest (quest url): refused by name")
     search_path.write_text(pristine_search)
 
-    # search-suggest #3: fry's live proof — the cross-kind name swap.
-    # Swapping the quest/npc source tables keeps every id, row count and
-    # kind honest; only the NAMES lie (the quest reads 'NPC 1'). The rule
-    # compares (id, name) pairs, so this dies even with identical ids.
+    # search-suggest #3: an entry's url is nulled — the exact lie the
+    # no-stranded-click rule exists to catch.
     planted = json.loads(pristine_search)
-    quests = [e for e in planted if e["kind"] == "quest"]
-    npcs = [e for e in planted if e["kind"] == "npc"]
-    quests[0]["name"], npcs[0]["name"] = npcs[0]["name"], quests[0]["name"]
+    planted[0]["url"] = None
+    search_path.write_text(json.dumps(planted))
+    code = subprocess.run(
+        [sys.executable, str(Path(__file__).resolve()), "--from-self-test"],
+        capture_output=True, text=True,
+    )
+    if "FAIL search-suggest:" not in code.stdout + code.stderr:
+        print("PAGE_GATE SELF-TEST FAIL: planted search-suggest (nulled url) did not turn the gate red")
+        sys.exit(1)
+    print("planted search-suggest (nulled url): refused by name")
+    search_path.write_text(pristine_search)
+
+    # search-suggest #4: the D1 class — the cross-kind name swap. Swapping
+    # the source tables keeps every id, row count and kind honest; only
+    # the NAMES lie. The rule compares (id, name) pairs per kind, so a
+    # swapped name dies even when ids and row counts are untouched.
+    planted = json.loads(pristine_search)
+    items = [e for e in planted if e["kind"] == "item"]
+    spells = [e for e in planted if e["kind"] == "spell"]
+    items[0]["name"], spells[0]["name"] = spells[0]["name"], items[0]["name"]
     search_path.write_text(json.dumps(planted))
     code = subprocess.run(
         [sys.executable, str(Path(__file__).resolve()), "--from-self-test"],
@@ -806,15 +849,17 @@ def self_test(dist: Path):
     print("planted search-inline: refused by name")
     landing.write_text(pristine_landing)
 
-    # search-inline #2: the attribute still says 64 but the bootstrap
-    # inlines the WHOLE index — the bounded behaviour is a lie in the
-    # bytes the visitor downloads. The rule parses the bootstrap, so the
-    # literal check cannot be papered over.
-    full_index = json.loads(pristine_search)
+    # search-inline #2: the attribute still says 64 but the bootstrap's
+    # top is NOT the bounded prefix the renderer emits — duplicated-row
+    # inflation, the same lie with one row instead of the whole index
+    # (the fixture's index is smaller than the bound, so replacing top
+    # with the full index would be a no-op here; the contract is "top is
+    # exactly the bounded prefix", and the rule parses the bootstrap, so
+    # the literal check cannot be papered over either way).
     marker = "var INDEX = "
     i = pristine_landing.index(marker)
     decoded, end = json.JSONDecoder().raw_decode(pristine_landing[i + len(marker):])
-    decoded["top"] = full_index
+    decoded["top"] = decoded["top"] + [decoded["top"][0]]
     landing.write_text(
         pristine_landing[:i + len(marker)]
         + json.dumps(decoded)
@@ -860,8 +905,7 @@ def self_test(dist: Path):
 
     for page_path, text in pristine.items():
         page_path.write_text(text)
-    print(f"self-test: all {len(targets) + 12} planted defects died by name")
-
+    print(f"self-test: all {len(targets) + 14} planted defects died by name")
 
 def main():
     if "--from-self-test" in sys.argv:
