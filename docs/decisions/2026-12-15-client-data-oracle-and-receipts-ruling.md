@@ -258,3 +258,15 @@ Ratified by the owner; this ruling and the tooling/data split are locked in.
     sudo apt install -y wine wine64   # + winedbg/gdb
     # rizin is the maintained fork of radare2 (older); Cutter is its GUI. IDA Pro is commercial/licensed —
     # Ghidra/rizin/Cutter are free. upx-ucl unpacks UPX-packed binaries; strace/ltrace trace under wine.
+
+    ## Client-data oracle clears blockers (2026-12-15, owner)
+
+    The pinned client-data oracle (1.60.1.71427) is now the default to clear blockers: use it wherever
+    the client answers the field (per-field tier-owner, `docs/data-precedence.md`), and let the pins
+    (sha256 + build key) give determinism. For max durability the client cannot return the authoritative
+    stored cap, but it derives it for formula-following items via type×quality×level — the fit/validation
+    (`t_e772c76c`) clears that blocker for formula-following items, while server/CMaNGOS
+    (`item_template.MaxDurability`) remains authoritative for the stored value, overrides, and exceptions.
+
+    Determinism: the extraction is sha256-pinned (census/manifest) and keyed to build
+    `wowf 1.60.1.71427` / `9de11845924efd4f559b27ac6b7d807b`, so re-runs are reproducible.
