@@ -152,6 +152,18 @@ is a recorded tier-2 override inside the tier-1 field, and the row's note must s
 so. `AGENTS.md` states the same order from the other side: a hotfix first, then the
 installed game file.
 
+### Replacing the stale 1.12 classicdb extract (2026-12-15)
+
+`item.max_durability` is a **tier-2** field, not a tier-1 one: the client build
+explicitly cannot answer per-item durability caps (see the ladder's tier-1
+"cannot answer" cell), and the read model joins the CMaNGOS classic-db
+`item_template.MaxDurability` extract, stamped `data-tier="server"`. Replacing
+the stale 1.12 `item_template_durability.csv` therefore stays a tier-2 (server)
+replacement — it must not be moved to tier 1 (client). The receipt for a
+max-durability value names the current tier-2 extract's build/sha, not the
+client build. (Owner ruling 2026-12-15; corrects any "client data is the
+oracle" shorthand for this field.)
+
 ## Absence claims against the census
 
 The ladder is the authority on which tier owns a field;
