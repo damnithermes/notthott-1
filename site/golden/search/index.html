@@ -3,6 +3,7 @@
 <head>
 <meta charset="utf-8">
 <meta name="viewport" content="width=device-width, initial-scale=1">
+<link rel="icon" href="data:,">
 <title>Search the KB — notthott</title>
 <style>
 :root {
@@ -179,6 +180,11 @@ li { margin: 0.2rem 0; }
 
 /* Tables: rules, not boxes; tabular numbers. */
 .table-wrap { overflow-x: auto; margin: 1rem 0; }
+/* Comment names carry a simulated class colour (cast.json). On the paper
+   background those light class colours fall under 4.5:1; the name is the
+   link to the commenter, so it prints in ink and the colour stays
+   decorative, never the only signal. */
+.comment-name { color: #2b2822 !important; }
 table { border-collapse: collapse; width: 100%; font-size: 0.95rem; }
 caption { text-align: left; font-weight: 600; padding-bottom: 0.4rem; }
 th, td { text-align: left; vertical-align: top; padding: 0.45rem 0.6rem; border-bottom: 1px solid var(--line); }
@@ -419,7 +425,36 @@ thead th { border-bottom: 2px solid var(--line-strong); font-size: 0.78rem; lett
   }
 }
 </style>
-<script>
+
+</head>
+<body>
+<a class="skip-link" href="#main">Skip to content</a>
+<header class="masthead">
+  <div class="masthead-inner">
+    <a class="brand" href="/">notthott<span class="brand-thin">the Forever answer · every number names its source</span></a>
+    <nav class="nav" aria-label="Main">
+      <a href="/">Home</a>
+      <a href="/search/" aria-current="page">Search</a>
+      <a href="/ask/">Ask</a>
+      <a href="/prove-it/">Prove it</a>
+    </nav>
+  </div>
+</header>
+<main id="main" class="shell-main">
+<div class="prose">
+<p class="kicker">Search</p>
+<h1>Search the KB</h1>
+<p class="smallprint">Every named item, quest and spell in the KB, ranked shortest name first. The parse shows as editable chips; the facets grow from the result set, not a fixed panel.</p>
+<form id="f" role="search" onsubmit="return false">
+<label for="q" class="smallprint">Query</label>
+<input id="q" name="q" type="search" placeholder="Search by name, kind, or id…" autocomplete="off" autofocus aria-label="Search the KB">
+</form>
+<p id="status" class="count" role="status"></p>
+<p id="index-note" data-inline-top="64" hidden></p>
+<ul id="chips" class="chips" aria-label="Parsed query"></ul>
+<div id="facets"></div>
+<div id="results"></div>
+</div><script>
 var KINDS = {item: 0, quest: 1, npc: 2, spell: 3};
 var MIN_TERM = 3;
 function nttEsc(s) {
@@ -765,35 +800,6 @@ qInput.value = q || '';
 update(SearchParse.parseQuery(q || '').chips);
 nttWatch('../search.json', function (j) { current = j; loaded = true; update(lastChips); });
 </script>
-</head>
-<body>
-<a class="skip-link" href="#main">Skip to content</a>
-<header class="masthead">
-  <div class="masthead-inner">
-    <a class="brand" href="/">notthott<span class="brand-thin">the Forever answer · every number names its source</span></a>
-    <nav class="nav" aria-label="Main">
-      <a href="/">Home</a>
-      <a href="/search/" aria-current="page">Search</a>
-      <a href="/ask/">Ask</a>
-      <a href="/prove-it/">Prove it</a>
-    </nav>
-  </div>
-</header>
-<main id="main" class="shell-main">
-<div class="prose">
-<p class="kicker">Search</p>
-<h1>Search the KB</h1>
-<p class="smallprint">Every named item, quest and spell in the KB, ranked shortest name first. The parse shows as editable chips; the facets grow from the result set, not a fixed panel.</p>
-<form id="f" role="search" onsubmit="return false">
-<label for="q" class="smallprint">Query</label>
-<input id="q" name="q" type="search" placeholder="Search by name, kind, or id…" autocomplete="off" autofocus aria-label="Search the KB">
-</form>
-<p id="status" class="count" role="status"></p>
-<p id="index-note" data-inline-top="64" hidden></p>
-<ul id="chips" class="chips" aria-label="Parsed query"></ul>
-<div id="facets"></div>
-<div id="results"></div>
-</div>
 </main>
 <footer class="shell-footer smallprint">
   <p>Data built at 2026-11-18T11:06:40Z (KB build 1.60.1.71139). Every receipt names a source and an age; a gap is named, never filled.</p>

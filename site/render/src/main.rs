@@ -1506,6 +1506,7 @@ fn render_spell_page(
 <head>
 <meta charset="utf-8">
 <title>{title} — notthott</title>
+<link rel="icon" href="data:,">
 </head>
 <body>
 <nav><a href="/">notthott</a></nav>
@@ -2073,6 +2074,8 @@ fn render_quest_page(
 <head>
 <meta charset="utf-8">
 <title>{title} — notthott</title>
+<link rel="icon" href="data:,">
+<style>.comment-name {{ color: #2b2822 !important; }}</style>
 </head>
 <body>
 <nav><a href="/">notthott</a></nav>
@@ -2280,7 +2283,8 @@ ul.results a, #suggest li a { display: block; padding: 0.6rem 1rem; color: #e8e8
 #index-note { width: min(640px, 92vw); margin: 0.75rem auto 0; color: #d9a441; font-size: 0.9rem; }
 .state { color: #9aa0b4; text-align: center; margin: 1.5rem 0; }
 .count { color: #9aa0b4; text-align: center; font-size: 0.9rem; }
-.hint { color: #6b7186; font-size: 0.85rem; margin-top: 1.5rem; }
+.hint { color: #9aa0b4; font-size: 0.85rem; margin-top: 1.5rem; }
+a { color: #7c8cf8; }
 </style>"#;
 
 fn render_landing(model: &ReadModel, entries: &[SuggestEntry]) -> String {
@@ -2852,7 +2856,7 @@ nttWatch('../search.json', function (j) { current = j; loaded = true; update(las
     design::shell(
         "Search the KB",
         "search",
-        r#"<div class="prose">
+        &(format!(r#"<div class="prose">
 <p class="kicker">Search</p>
 <h1>Search the KB</h1>
 <p class="smallprint">Every named item, quest and spell in the KB, ranked shortest name first. The parse shows as editable chips; the facets grow from the result set, not a fixed panel.</p>
@@ -2865,10 +2869,10 @@ nttWatch('../search.json', function (j) { current = j; loaded = true; update(las
 <ul id="chips" class="chips" aria-label="Parsed query"></ul>
 <div id="facets"></div>
 <div id="results"></div>
-</div>"#,
+</div>"#) + &script),
         model.built_at(),
         model.build(),
-        &script,
+        "",
     )
 }
 
