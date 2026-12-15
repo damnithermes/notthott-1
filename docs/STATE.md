@@ -40,13 +40,18 @@ the tender updated the branch onto main (merge 150da14b5b, both local
 gates green on the merged tree), CI contract+importer went SUCCESS on
 that exact head, and PR #587 squash-merged as 1714aa0b03 (14:00 EST).
 The t_7f06ed32 rebuild + swap now has no unmerged prerequisite. The WDB
-miner's parser scope is **MERGED** (t_79ba32fe, #591 squash 85fe129a54,
-14:45 EST; tender-verified before merge; amy verify t_67496074 queued):
-the
-deterministic Cache/WDB parser (`data/importer/scripts/wdb_parse.py`,
-quest v12 / creature v4 / gameobject v4 ported from the pinned polestar
-clone), its plant gate (`testing/wdb_parse_gate.py`, 15 cases, every
-planted defect dies by name), the capture stamper
+miner's parser scope (t_79ba32fe) MERGED (#591, squash 85fe129a54) but
+broken: the merge bypassed review round 315's requested changes, so the
+stamper **moved** live cache files (not copied) and `--out`'s help lied
+about the layout. Repaired by t_71e4dd28 (in review): `shutil.copy2`,
+truthful `--out` help, and the missing stamper gate
+(`testing/wdb_harvest_gate.py`, 4 cases — `stamp-moves-source` fails on
+85fe129a54, passes on the fix). amy's verify card t_67496074 is queued.
+The deterministic Cache/WDB parser
+(`data/importer/scripts/wdb_parse.py`, quest v12 / creature v4 /
+gameobject v4 ported from the pinned polestar clone), its plant gate
+(`testing/wdb_parse_gate.py`, 15 cases, every planted defect dies by
+name), the capture stamper
 (`data/importer/scripts/wdb_harvest.py`) and the harvest procedure
 (`docs/wdb-harvest.md`) are on main; the runtime-cache capture tier is
 documented in `docs/data-precedence.md` and answers NOTHING until the
