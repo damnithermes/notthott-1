@@ -13,3 +13,10 @@ wow-sync/
 # The rendered corpus the serve unit puts on :8765 (render -> gate -> serve).
 # Generated, host-local, ~198 MB; site/golden stays the CI fixture baseline.
 site/dist/
+
+# Client data (DBC/DB2/CASC extracts + local client store): local for study
+# only, never committed. (The polestar client-tables live under wow-sync/,
+# already ignored above; these catch any other client-data landing in-tree.)
+*.db2
+*.casc
+wow-client/
