@@ -171,6 +171,14 @@ fn main() {
 
     // Render into a staging directory beside --out, then swap in: a failed
     // run leaves the previous tree untouched instead of half a site.
+    // The comment path is provenance-gated before a single page is written:
+    // if any module on it names real player data, the build fails by name.
+    if let Some(root) = comment_root() {
+        if !comments::provenance::check_build(&root) {
+            std::process::exit(1);
+        }
+    }
+
     let staging = out_dir.with_extension("staging");
     if staging.exists() {
         std::fs::remove_dir_all(&staging).expect("clear staging dir");
@@ -228,6 +236,13 @@ fn main() {
             objective_items.contains(&item.id),
             stamp.as_ref(),
         );
+        let comments = comments_section(
+            "item",
+            &item.id.to_string(),
+            &item_comment_facts(&model, item, drops),
+            None,
+        );
+        let html = format!("{html}{comments}");
         std::fs::write(dir.join("index.html"), html).expect("write item page");
         pages += 1;
     }
@@ -340,6 +355,13 @@ fn main() {
             &objectives,
             &rewards,
         );
+        let comments = comments_section(
+            "quest",
+            &quest.id.to_string(),
+            &quest_comment_facts(quest, detail.as_ref(), &objectives, &rewards),
+            quest.required_level.answered().and_then(|value| u32::try_from(*value).ok()),
+        );
+        let html = format!("{html}{comments}");
         std::fs::write(dir.join("index.html"), html).expect("write quest page");
         quest_pages += 1;
     }
@@ -911,6 +933,152 @@ fn drops_section(drops: &[ItemDrop], is_objective: bool) -> String {
 </table>"#
     );
     out
+}
+
+mod comments;
+
+fn comment_root() -> Option<PathBuf> {
+    let mut dir = std::env::current_dir().ok()?;
+    loop {
+        if dir.join("site/comments/cast.json").is_file() {
+            return Some(dir);
+        }
+        if !dir.pop() {
+            return None;
+        }
+    }
+}
+
+/// The item page's comment facts: the page's own vocabulary, and nothing
+/// else. No drop chance, no price, no level figure — a number here would
+/// read as data about the page, and the honesty fence forbids it.
+fn item_comment_facts(
+    model: &ReadModel,
+    item: &notthott_data::Item,
+    drops: &[ItemDrop],
+) -> BTreeMap<String, String> {
+    let mut facts = BTreeMap::new();
+    if let Some(name) = item.name.answered() {
+        facts.insert("name".to_string(), name.clone());
+    }
+    if let Some(quality) = item.quality.answered() {
+        facts.insert("quality_name".to_string(), quality.clone());
+    }
+    if let Some(class) = item.item_class.answered() {
+        facts.insert("item_class".to_string(), class.clone());
+    }
+    let drop = drops.iter().find(|drop| {
+        drop.source_id != 0 && drop.name.answered().is_some()
+    });
+    if let Some(drop) = drop {
+        if let Some(name) = drop.name.answered() {
+            facts.insert("drop_npc".to_string(), name.clone());
+        }
+        if let Some(zone) = drop.zone.answered() {
+            facts.insert("drop_zone".to_string(), zone.clone());
+        }
+        if let Some(extra) = drop.extra.answered() {
+            facts.insert("drop_type".to_string(), extra.clone());
+        }
+    }
+    if let Some(starts) = item.starts_quest.answered() {
+        if let Ok(Some(quest)) = model.quest(*starts) {
+            if let Some(name) = quest.name.answered() {
+                facts.insert("quest_name".to_string(), name.clone());
+            }
+        }
+    }
+    facts
+}
+
+/// The quest page's comment facts, from the row, its detail record, its
+/// objective rows and its reward rows. No XP figure, no fee, no requirement
+/// number — the page already prints those, and a comment must not add a
+/// figure to them.
+fn quest_comment_facts(
+    quest: &notthott_data::Quest,
+    detail: Option<&notthott_data::QuestDetail>,
+    objectives: &[notthott_data::QuestObjective],
+    rewards: &[notthott_data::QuestReward],
+) -> BTreeMap<String, String> {
+    let mut facts = BTreeMap::new();
+    if let Some(name) = quest.name.answered() {
+        facts.insert("quest_name".to_string(), name.clone());
+    }
+    if let Some(zone) = quest.zone.answered() {
+        facts.insert("zone".to_string(), zone.clone());
+    }
+    if let Some(faction) = quest.faction.answered() {
+        // "Both" is the page saying no side is excluded; a comment that says
+        // half of the players cannot take it would contradict the page.
+        if faction != "Both" {
+            facts.insert("faction".to_string(), faction.clone());
+        }
+    }
+    if let Some(npc) = quest.start_npc.answered() {
+        if let Some(item) = npc.strip_prefix("the item ") {
+            facts.insert("start_item".to_string(), item.to_string());
+        } else {
+            facts.insert("start_npc".to_string(), npc.clone());
+        }
+    }
+    if let Some(npc) = quest.end_npc.answered() {
+        facts.insert("end_npc".to_string(), npc.clone());
+    }
+    if let Some(objective) = objectives.first() {
+        let text = objective
+            .target_name
+            .answered()
+            .map(|value| value.clone())
+            .or_else(|| objective.text.answered().map(|value| value.clone()))
+            .unwrap_or_default();
+        if !text.is_empty() {
+            facts.insert("objective".to_string(), text);
+        }
+    }
+    if let Some(reward) = rewards.first() {
+        if let Some(name) = reward.name.answered() {
+            facts.insert("reward".to_string(), name.clone());
+        }
+    }
+    if let Some(detail) = detail {
+        if let Some(next) = detail.next.first().and_then(|quest_ref| quest_ref.name.clone()) {
+            if !next.is_empty() {
+                facts.insert("chain_next".to_string(), next);
+            }
+        }
+        if let Some(previous) = detail.pre.first().and_then(|quest_ref| quest_ref.name.clone()) {
+            if !previous.is_empty() {
+                facts.insert("chain_pre".to_string(), previous);
+            }
+        }
+        if let Some(repeatable) = detail.repeatable.answered() {
+            if *repeatable != 0 {
+                facts.insert("repeatable".to_string(), "yes".to_string());
+            }
+        }
+    }
+    facts
+}
+
+/// The comment section for one page, or an empty string when no template
+/// applies. A build error — a template that prints a figure, an undeclared
+/// fact — stops the render by name: a missing block would be silent, and so
+/// would a wrong one.
+fn comments_section(
+    kind: &str,
+    page_id: &str,
+    facts: &BTreeMap<String, String>,
+    floor: Option<u32>,
+) -> String {
+    match comments::block(kind, page_id, facts, floor) {
+        Ok(Some(block)) => comments::section(&block),
+        Ok(None) => String::new(),
+        Err(error) => {
+            eprintln!("NOTTHOTT-SITE FAIL: {kind}/{page_id} comments: {error}");
+            std::process::exit(1);
+        }
+    }
 }
 
 fn render_item_page(
