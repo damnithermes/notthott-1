@@ -5,6 +5,12 @@
 //!
 //! Every format template is a raw string, so the emitted HTML never
 //! carries stray escapes: what you read in the template is the bytes.
+//!
+//! `mod comments` is the Moonbrook Archive: the deterministic 100-person
+//! comment cast, its requires-fenced templates, and the provenance gate that
+//! keeps the comment path away from real player data.
+
+mod comments;
 
 use std::collections::{BTreeMap, BTreeSet};
 use std::fmt::Write as _;
@@ -169,6 +175,16 @@ fn main() {
         }
     };
 
+    // The comment path is provenance-gated before a single page is written:
+    // if any module on it names real player data, the build fails by name.
+    // (The `cargo test` clean-room plant test covers the same gate without a
+    // working tree; this is the build-time fail.)
+    if let Some(root) = comment_root() {
+        if !comments::provenance::check_build(&root) {
+            std::process::exit(1);
+        }
+    }
+
     // Render into a staging directory beside --out, then swap in: a failed
     // run leaves the previous tree untouched instead of half a site.
     let staging = out_dir.with_extension("staging");
@@ -221,12 +237,19 @@ fn main() {
         if let Some((fdid, true)) = stamp.as_ref().map(|s| (s.fdid, s.png)) {
             stamped_pngs.insert(fdid);
         }
+        let comments = comments_section(
+            "item",
+            &item.id.to_string(),
+            &comments::item_facts(&model, item, drops),
+            None,
+        );
         let html = render_item_page(
             &model,
             item,
             drops,
             objective_items.contains(&item.id),
             stamp.as_ref(),
+            &comments,
         );
         std::fs::write(dir.join("index.html"), html).expect("write item page");
         pages += 1;
@@ -333,12 +356,19 @@ fn main() {
         };
         let dir = staging.join("quest").join(quest.id.to_string());
         std::fs::create_dir_all(&dir).expect("create quest dir");
+        let comments = comments_section(
+            "quest",
+            &quest.id.to_string(),
+            &comments::quest_facts(quest, detail.as_ref(), &objectives, &rewards),
+            quest.required_level.answered().and_then(|value| u32::try_from(*value).ok()),
+        );
         let html = render_quest_page(
             &model,
             quest,
             detail.as_ref(),
             &objectives,
             &rewards,
+            &comments,
         );
         std::fs::write(dir.join("index.html"), html).expect("write quest page");
         quest_pages += 1;
@@ -913,12 +943,49 @@ fn drops_section(drops: &[ItemDrop], is_objective: bool) -> String {
     out
 }
 
+/// The repository root that holds the comment path, if the process was
+/// started inside one (the build and the test both are). Walk up from the
+/// working directory so a render from a subdirectory still gates the same
+/// tree.
+fn comment_root() -> Option<PathBuf> {
+    let mut dir = std::env::current_dir().ok()?;
+    loop {
+        if dir.join("site/comments/cast.json").is_file() {
+            return Some(dir);
+        }
+        if !dir.pop() {
+            return None;
+        }
+    }
+}
+
+/// The comment section for one page, or an empty string when no template
+/// applies. A build error — a template that prints a figure, an undeclared
+/// fact — stops the render by name: a missing block would be silent, and so
+/// would a wrong one.
+fn comments_section(
+    kind: &str,
+    page_id: &str,
+    facts: &BTreeMap<String, String>,
+    floor: Option<u32>,
+) -> String {
+    match comments::block(kind, page_id, facts, floor) {
+        Ok(Some(block)) => comments::section(&block),
+        Ok(None) => String::new(),
+        Err(error) => {
+            eprintln!("NOTTHOTT-SITE FAIL: {kind}/{page_id} comments: {error}");
+            std::process::exit(1);
+        }
+    }
+}
+
 fn render_item_page(
     model: &ReadModel,
     item: &notthott_data::Item,
     drops: &[ItemDrop],
     is_objective: bool,
     icon: Option<&IconStamp>,
+    comments: &str,
 ) -> String {
     let title = item
         .name
@@ -998,6 +1065,7 @@ fn render_item_page(
 {rows}</tbody>
 </table>
 {drops_section}
+{comments}
 </main>
 </body>
 </html>
@@ -1007,6 +1075,7 @@ fn render_item_page(
         built_at = esc(model.built_at()),
         build = esc(model.build()),
         drops_section = drops_section(drops, is_objective),
+        comments = comments,
     )
 }
 
@@ -1697,6 +1766,7 @@ fn render_quest_page(
     detail: Option<&notthott_data::QuestDetail>,
     objectives: &[notthott_data::QuestObjective],
     rewards: &[notthott_data::QuestReward],
+    comments: &str,
 ) -> String {
     let title = quest
         .name
@@ -1892,6 +1962,7 @@ fn render_quest_page(
 {chain}
 <h2>Client record</h2>
 {client}
+{comments}
 </main>
 </body>
 </html>
@@ -1900,6 +1971,7 @@ fn render_quest_page(
         id = quest.id,
         built_at = esc(model.built_at()),
         build = esc(model.build()),
+        comments = comments,
     )
 }
 
