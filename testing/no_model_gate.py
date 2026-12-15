@@ -43,7 +43,8 @@ MODEL_ROOTS = (
 ALLOWED_ROOTS = frozenset((
     "__future__", "abc", "argparse", "ast", "base64", "binascii", "bisect",
     "codecs",
-    "collections", "contextlib", "copy", "copyreg", "csv", "dataclasses",
+    "collections", "concurrent", "contextlib", "copy", "copyreg", "csv",
+    "dataclasses",
     "datetime", "decimal", "email", "enum", "fractions", "functools",
     "hashlib", "html", "http",
     "importlib", "io", "itertools", "json", "logging", "math", "os",
