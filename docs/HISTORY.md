@@ -39,7 +39,7 @@
   say-it-out-loud PASS on the item-25 tier-1 receipt; t_8710b7b5 closed as
   superseded with it).
 - Addon repo pin **#579** → main `09960b9f06` (remote `ianweedlun/notthott-addon`
-  live: `main` = `fdd213907`, tag `v0.25.0`, ls-remote hash-verified
+  live: `main` = `fdd213907`, tag `v0.25.0` (`4e1ac0af` → `fdd2139`), ls-remote hash-verified
   2026-12-15 ~10:30 EST; the earlier "pushed" claim was false — the repo was
   empty until the tender re-pushed; see the card comment).
 
@@ -113,7 +113,7 @@
   `item_template.MaxDurability` extract exists. ForeverCore datapackage
   (producerCommit `4e1cd841c94d41348635d7c67a7280c8ad9960c5`) lists no
   item_template resource; the only full DB with it is cmangos 1.12.1 z2815
-  (commit `28ef9259c782928b08a8dc9cacf6bc02e64f2b29`, 2024-01-17, GPL-3.0,
+  (commit `28ef6259c782928b08a8dc9cacf6bc02e64f2b29`, 2024-01-17, GPL-3.0,
   17,718 rows). No rebrand, no tier move, no repo change (scratch workspace;
   verified by the tender). Superseded framing: the retire-CMaNGOS ruling
   makes the replacement our own oracle-derived world DB (computed/derived
@@ -143,6 +143,10 @@
   negative with the discovery seat's five audit-prose corrections
   (t_8d1e1b41, t_5856c5ba); **#583** (squash `4bc13f6f0a`) merged the
   client-build ledger.
+- The 71427 world DB supersedes the prior 71346 read model (meta `built_at`
+  2026-12-14T15:30:03Z, source sha `152a0987…`) that served :8765 with the
+  71427 client icons and zero #561 markers; do not rebuild from 71346 (drops
+  the 71427 client chips).
 - Boot-Key discrepancy RESOLVED — **#596** (squash `f62f142f59`, 17:39
   EST): the discovery seat's reconciliation (t_c01d9399) named `9de118…` as
   the encoding EKey the assembler's column bug (`BC = build["encoding"]…`)
