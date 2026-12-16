@@ -10,6 +10,33 @@ jobs:
     runs-on: ubuntu-latest
     steps:
       - uses: actions/checkout@v4
+      - name: the vendored warcraft-rs clone is present at the pinned commit
+        # The data workspace's blp-decode crate builds against the wow-blp
+        # crate inside the host-local warcraft-rs clone (vendor/MANIFEST.json
+        # pins the commit; wow-sync/ is gitignored and absent in CI). CI
+        # materializes the clone at the manifest's pin and refuses if the
+        # checkout is not exactly that revision — a clone is a named pin,
+        # never a floating main.
+        run: |
+          python3 - <<'PY'
+          import json, subprocess, sys
+          from pathlib import Path
+          pin = next(c for c in json.loads(
+              Path("vendor/MANIFEST.json").read_text())["clones"]
+              if c["name"] == "warcraft-rs")
+          dest = Path(pin["path"])
+          subprocess.run(["git", "clone", "--quiet", pin["upstream"], str(dest)],
+                         check=True)
+          subprocess.run(["git", "-C", str(dest), "checkout", "--quiet",
+                          pin["commit"]], check=True)
+          head = subprocess.run(["git", "-C", str(dest), "rev-parse", "HEAD"],
+                                capture_output=True, text=True,
+                                check=True).stdout.strip()
+          if head != pin["commit"]:
+              sys.exit(f"warcraft-rs checkout is {head}, manifest pins "
+                       f"{pin['commit']}")
+          print(f"warcraft-rs at {head} (manifest pin)")
+          PY
       - name: founding documents exist
         run: |
           test -f CONSTITUTION.md
