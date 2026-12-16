@@ -1,0 +1,29 @@
+name: lab-arm
+
+on:
+  workflow_run:
+    workflows: [lab-trigger]
+    types: [completed]
+
+permissions:
+  contents: read
+  pull-requests: write
+
+jobs:
+  arm:
+    runs-on: ubuntu-latest
+    steps:
+      - name: log workflow_run payload
+        run: |
+          echo "upstream_event=${{ github.event.workflow_run.event }}"
+          echo "upstream_conclusion=${{ github.event.workflow_run.conclusion }}"
+          echo "upstream_head_sha=${{ github.event.workflow_run.head_sha }}"
+          echo "upstream_head_branch=${{ github.event.workflow_run.head_branch }}"
+          echo "triggering_actor=${{ github.actor }}"
+          echo "pull_requests=${{ toJson(github.event.workflow_run.pull_requests) }}"
+          {
+            echo '### lab-arm payload'
+            echo '```json'
+            echo '${{ toJson(github.event.workflow_run) }}'
+            echo '```'
+          } >> "$GITHUB_STEP_SUMMARY"
