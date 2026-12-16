@@ -30,6 +30,7 @@ import os
 import re
 import subprocess
 import sys
+import urllib.parse
 from pathlib import Path
 
 sys.path.insert(0, str(Path(__file__).resolve().parent))
@@ -204,8 +205,15 @@ def _gh(repo: str, *args: str) -> subprocess.CompletedProcess:
 
 
 def _label(repo: str, pr: str, label: str, add: bool) -> None:
-    flag = "--add-label" if add else "--remove-label"
-    _gh(repo, "pr", "edit", pr, flag, label)
+    # REST (not `gh pr edit`) — the latter's GraphQL needs read:org /
+    # read:discussion scopes a repo-scoped GITHUB_TOKEN does not carry.
+    if add:
+        _run(["gh", "api", "--method", "POST",
+              f"repos/{repo}/issues/{pr}/labels", "-f", f"labels[]={label}"])
+    else:
+        encoded = urllib.parse.quote(label, safe="")
+        _run(["gh", "api", "--method", "DELETE",
+              f"repos/{repo}/issues/{pr}/labels/{encoded}"])
 
 
 def _disarm(repo: str, pr: str) -> None:
