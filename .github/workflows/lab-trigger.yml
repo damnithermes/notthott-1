@@ -2,7 +2,7 @@ name: lab-trigger
 
 on:
   pull_request:
-    types: [labeled]
+    types: [opened, synchronize, labeled]
 
 permissions:
   contents: read
