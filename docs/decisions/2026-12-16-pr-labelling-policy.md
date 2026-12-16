@@ -82,18 +82,28 @@ verify label before it leaves draft. A PR that reaches review without all
 three has not finished being opened; the seat does not hand it off until the
 labels are on.
 
-## R8 — carry/forward preserves a verify across a clean re-point
+## R8 — The workflow is the only arming path
 
-When main advances under an open PR that already holds `verify/pass`,
-GitHub re-points the PR branch at the new head (never rebases it) and
-re-checks. If every file the PR itself changed still has the same blob at
-the new head as at the verified head, the PASS carries: the PR keeps
-`verify/pass` and gains `carry/forward`, and may re-arm auto-merge once CI
-is green on the new head. If any of its files changed on main, or the
-re-point conflicts, the PASS is withdrawn — `verify/pending` replaces
-`verify/pass` and the auto-merge arm is removed. A conflict is left for a
-person. Any push that is not the re-point call is the same as a moved head:
-verify is pinned to a head, and the head moved.
+Auto-merge is armed by the workflow at `.github/workflows/auto-merge.yml`,
+never by hand. A crew seat sets `verify/pass` at a cold-verified head and
+stops; the label change triggers the workflow, which refuses to arm unless
+`verify/pass` is on the current head (no push between verify and arm) and a
+`wave/*` label is present, then arms squash auto-merge pinned to that head
+SHA. A held (`hold/owner-decision`) or superseded (`cull/superseded`) PR is
+never armed.
+
+A real push triggers the synchronize handler, which resets `verify/pass` to
+`verify/pending` and disarms auto-merge — a pushed head never stays armed.
+The one exception is the workflow's own `update-branch` merge (a push to
+main carries open `verify/pass` PRs forward): it updates the branch without
+rebasing, and keeps the pass only where every file the PR owns is unchanged
+at the new head, marking the carry with `carry/forward`. Where an owned file
+changed, or the update conflicts, the pass resets to `verify/pending` and the
+conflict is left for a person.
+
+Running `gh pr merge --auto` directly is an arming defect, not an agent
+action; a verify that does not land in a merge is a label defect, not a
+reason to arm by hand.
 
 ## R9 — premises are named and re-checked by machine
 

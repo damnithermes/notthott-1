@@ -16,5 +16,6 @@
   gate, the verdict→label/disarm mapping, the disarm command
   `gh pr merge --disable-auto`, and the fail-loud contract — a `gh` failure
   exits non-zero, never a silent false PASS). The labelling policy gained the
-  carry-forward rule (R8) and the premise rule (R9), and the prior-art
-  screen gained a candidate register (R5).
+  The labelling policy gained the premise rule (R9) — the carry-forward
+  rule already stood at R8 from #625 — and the prior-art screen gained a
+  candidate register (R5).
