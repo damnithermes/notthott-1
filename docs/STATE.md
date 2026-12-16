@@ -10,10 +10,11 @@
 - **Client data is the oracle** for same-build stale replacement; receipts name the actual oracle; `data:` favicons are inline, not off-page. `decisions/2026-12-15-client-data-oracle-and-receipts-ruling.md`
 - **The 1.12.1 durability extract is retired** as a value source; the replacement comes from the oracle-derived world DB. `decisions/2026-12-15-retire-1121-durability-extract-ruling.md`
 - **Standing pre-approvals** — consult before any owner ask: `decisions/2026-12-14-standing-owner-authority.md`. Wowhead citations dropped entirely; notthott.bot domain — owner handles.
+- **Standing owner-proxy** — decisions that do not require the owner route to the owner-proxy (verify routing, merge bless/hold, in-lane sequencing, in-card scope cuts, registered failures); a proxy validation IS the merge authorization; non-delegable: founding intent, credentials, serving infra, crew/model budget, taste & design. `decisions/2026-12-15-owner-proxy-ruling.md`
 
-## As of 2026-12-15 19:51 EST
+## As of 2026-12-15 ~19:51 EST
 
-Boot-Key discrepancy RESOLVED and landed (#596, squash `f62f142f59`). The in-flight deploy renders were KILLED by owner order (~18:30 EST) — they rendered the superseded implementation. Site/design cards are PAUSED and recut under the determinism ruling; NPC/vendor data-layer WIP (six commits, `wave3-npc-vendor-pages`) is preserved and resumes under the recut. The tender cron is paused; it resumes with the recut.
+Boot-Key discrepancy RESOLVED and landed (#596, squash `f62f142f59`). The in-flight deploy renders were KILLED by owner order (~18:30 EST) — they rendered the superseded implementation. Site/design cards were paused and recut under the determinism ruling; NPC/vendor data-layer WIP (six commits, `wave3-npc-vendor-pages`) is preserved and resumes under the recut. The recut head landed (**#601**, t_1c9fba8c `site-css-externalize`): the design system is externalized (one `/css/site.css` written by the render, content-hashed `<link>` per page, zero inline `<style>`) with the size/duplication gate; the tender cron is RESUMED (resumed 2026-12-15 ~19:10 EST). Next: perf t_c21e5c7b → deploy v1 → the page cards.
 
 ## Current wave
 
@@ -39,5 +40,6 @@ Boot-Key discrepancy RESOLVED and landed (#596, squash `f62f142f59`). The in-fli
 - **Deploy recipe (the :8765 ship):** render from the model of record (`wow-sync/databases/recipes/wow-forever-db/wow_read.db`, hash-assert vs the shipping card's sha) with `--professions-map` REQUIRED (the pinned SkillLine export; re-point to `.../1.60.1.71427/` once the 71427 read model lands — a hollow join is a gate-caught defect, not a deploy option) → double render → `diff -rq` byte-identical → page/item/precedence gates + check_capabilities → atomic swap of `site/dist` (old tree preserved as `dist.pre<pr>-<time>`) → curl battery.
 - Client-build ledger (t_8db675c5): live `--watch` appends to `testing/fixtures/client-build/versions-wowf-ledger.jsonl`; offline `--check` flags `pin-stale` (exit 10) when the observed build is ahead of the recording.
 - CDN facts (live-probed 2026-12-14): versions endpoint `us.version.battle.net/v2/products/wowf/versions` (unauthenticated); BuildConfig 71427 carries `patch` + `patch-index`, **no `hotfix` key** — a `hotfix` key appearing is a first-class watcher event.
+- Size/duplication gate (`testing/size_gate.py`, in CI): holds per-kind page-size budgets and the >4 KB cross-page rule; the strict server answers `text/css` for the externalized `/css/site.css`.
 - Client-material layout (owner, 2026-12-15): oracle store at `/home/ian/notthott/wow-client` (committed manifest path); study material at `~/notthott-lab/wowf/1.60.1.71427/` with `pins.json`; `~/notthott-lab/wowf/LAYOUT.md` is the map. Scratch is never a home — it prunes after 24 h.
 - Seats: implementation routes to the implementer seat; verification is never the implementer; the QA seat does visitor proofs; refuted completions are recorded as experiment data.

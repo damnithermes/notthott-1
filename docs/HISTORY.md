@@ -204,3 +204,19 @@
   (`c6e559bdc9`), no-model allowlist for the design gate's test-only
   playwright (`d726d2813a`). Item gate plain and self-test green (22
   plants). Verify card t_8ad45bd9 ran for the verifier.
+
+## 2026-12-15 — determinism recut: design system externalized (site-css-externalize)
+
+- **#601** (squash `fc6260f2b8`, t_1c9fba8c, recut head): the design system
+  is externalized — one `/css/site.css` written by the render, one
+  content-hashed `<link>` per page (`?v=` = the asset's sha256 prefix,
+  repeated on the count line as `css_sha256=`), zero inline `<style>` blocks
+  on any page kind, and the size/duplication gate (`testing/size_gate.py`,
+  CI) holds per-kind page-size budgets and the >4 KB cross-page rule and
+  asserts the strict server answers `text/css`. Measured (fixture A/B,
+  main's renderer vs this branch): item pages 17,146 → 5,393 bytes avg,
+  fixture tree −60%. Honest correction to the ruling's ~400 MB figure: only
+  shell pages (item, prove-it, search, landing, character) carried the
+  inline block — spell (32,184 pages) and quest pages had bare heads — so
+  the projected real-corpus delta is ≈ −230 MB (~28% of ~810 MB), not half.
+  Sequence after: perf t_c21e5c7b → deploy v1 → the page cards.
