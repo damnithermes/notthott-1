@@ -26,10 +26,13 @@ permissions:
 jobs:
   disarm-on-push:
     # A real push to a PR resets verify/pass and disarms. The update-branch
-    # merge (two parents) is the carry-forward's own push, so it is skipped.
-    # This job runs from the PR head (pull_request event), not the base
-    # branch, so testing/auto_merge.py is present even before this PR merges.
-    # Same-repo only: a fork PR never gets a write token, so it never arms.
+    # merge (two parents, first the verified head, second an ancestor of
+    # main) is the carry-forward's own push, so it is skipped; any other
+    # two-parent head is a crafted push and resets. This job runs from the
+    # PR head (pull_request event), not the base branch, so
+    # testing/auto_merge.py is present even before this PR merges. The full
+    # history is fetched so the second parent can be checked against
+    # origin/main. Same-repo only: a fork PR never gets a write token.
     if: >-
       github.event_name == 'pull_request' &&
       github.event.action == 'synchronize' &&
@@ -42,6 +45,7 @@ jobs:
       - uses: actions/checkout@v4
         with:
           ref: ${{ github.event.pull_request.head.sha }}
+          fetch-depth: 0
       - name: fail loudly if testing/auto_merge.py is missing
         run: |
           test -f testing/auto_merge.py || {
@@ -59,8 +63,11 @@ jobs:
   carry-forward-on-main:
     # When main advances, carry each open verify/pass PR forward: update-branch
     # (never rebase), and keep verify/pass only where the PR's own files are
-    # unchanged at the new head. Fork PRs are skipped in the driver: they can
-    # never be armed and must never be merged with this job's token.
+    # unchanged at the new head AND the head is still that update-branch merge
+    # (two parents, first the verified head, second mainline). A post-verify
+    # commit, new file, unrelated edit, or non-mainline merge resets. Fork PRs
+    # are skipped in the driver: they can never be armed and must never be
+    # merged with this job's token.
     if: github.event_name == 'push' && github.ref == 'refs/heads/main'
     runs-on: ubuntu-latest
     concurrency:
