@@ -165,6 +165,16 @@ def cmd_arm():
              "--match-head-commit", head))
 
 
+def _parent_shas(commit):
+    """Normalize the parents field from GitHub's REST commit object.
+
+    /commits/{sha} returns parents as objects ({sha, url, html_url}), not
+    bare strings, so passing them straight to git crashes with a TypeError.
+    """
+    return [p["sha"] if isinstance(p, dict) else p
+            for p in commit.get("parents", [])]
+
+
 def _git_ok(*args, cwd=None):
     return subprocess.run(["git", *args], capture_output=True, text=True,
                           cwd=cwd).returncode == 0
@@ -174,7 +184,7 @@ def cmd_sync():
     number = os.environ["PR_NUMBER"]
     head = os.environ["HEAD_SHA"]
     commit = json.loads(gh("api", f"repos/{repo()}/commits/{head}"))
-    parents = commit.get("parents", [])
+    parents = _parent_shas(commit)
     # A genuine update-branch merge has two parents: the previously verified
     # head and mainline. Check the second parent is on origin/main before
     # skipping disarm; any other two-parent head is a crafted push (a branch
@@ -496,6 +506,10 @@ def _self_test():
           is_update_branch_merge(["p", "side"], "p", False) is False)
     check("crafted first parent is not the verified head",
           is_update_branch_merge(["x", "main"], "p", True) is False)
+    check("commit parents are normalised from REST objects",
+          _parent_shas({"parents": [{"sha": "a"}, {"sha": "b"}]}) == ["a", "b"])
+    check("commit parents pass through as strings",
+          _parent_shas({"parents": ["a", "b"]}) == ["a", "b"])
 
     files = ["a.txt", "b.txt"]
     check("blobs unchanged when all match",
