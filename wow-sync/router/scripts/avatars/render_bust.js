@@ -37,21 +37,17 @@
  *   node render_bust.js --job job.json
  */
 const fs = require('fs');
-const path = require('path');
 const zlib = require('zlib');
 
-const FORMAT = process.env.WOWSER_FORMAT
-  || path.resolve(__dirname, '..', 'icons', 'node_modules', '@wowserhq', 'format');
-// `--self-test` exercises the camera maths only and must run in a bare checkout:
-// the renderer's node_modules are a devDependency CI installs, and a gate that
-// cannot run where the change is reviewed answers nothing.
-const SELF_TEST = process.argv.includes('--self-test');
-const { M2Model, M2SkinProfile, Blp, BLP_IMAGE_FORMAT } = SELF_TEST ? {} : require(FORMAT);
+// Geometry and BLP textures come from ./m2parse.js (the M2/SKIN parser and the
+// Rust `blp-decode` bin); this file only draws.
+const { loadModel, decodeBlp } = require('./m2parse.js');
 
-const VSTRIDE = 48; // pos(3f) boneWeights(4B) boneIndices(4B) normal(3f) uv(2f) uv2(2f)
+const loadBlp = decodeBlp;      // a BLP -> {width, height, rgba}, first mip only
+const loadAtlas = decodeBlp;    // kept under the old name: one atlas is one image
 const HEAD_GEOSETS = new Set([1, 2, 3, 4, 5, 6, 7, 8, 9, 10, 11, 12, 13, 14, 15, 16, 17]);
 
-// M2 material blend modes (M2_MATERIAL_BLEND in @wowserhq/format).
+// M2 material blend modes (the client's M2_MATERIAL_BLEND values).
 const BLEND = { OPAQUE: 0, ALPHA_KEY: 1, ALPHA: 2, NO_ALPHA_ADD: 3, ADD: 4, MOD: 5, MOD2X: 6 };
 
 // The eyeballs are a sphere inside a head whose every selectable face shape ships
@@ -108,25 +104,6 @@ function encodePng(width, height, rgba) {
 }
 
 // ---------------------------------------------------------------- images
-
-/** A BLP -> {width, height, rgba} with the first mip only. */
-function loadBlp(blpPath) {
-  const blp = new Blp();
-  blp.load(fs.readFileSync(blpPath));
-  // Without an explicit output format getImage hands back the stored compressed
-  // bytes (these pages are DXT1/DXT5), so ask for the one whose bytes are
-  // already RGBA.
-  const image = blp.getImage(0, BLP_IMAGE_FORMAT.IMAGE_ABGR8888);
-  const { width, height } = image;
-  const data = image.data;
-  if (data.length !== width * height * 4) {
-    throw new Error(`blp gave ${data.length} bytes for ${width}x${height}`);
-  }
-  return { width, height, rgba: Buffer.from(data.buffer, data.byteOffset, data.length) };
-}
-
-// Kept under the old name: a job with one atlas is still one image.
-const loadAtlas = loadBlp;
 
 /** One block of a page: a whole image (or a sub-rect of it) scaled into a rect. */
 function blit(dst, dstW, dstH, src, rect, blend, srcRect) {
@@ -203,116 +180,6 @@ function resolveSurface(spec, ctx) {
 }
 
 // ---------------------------------------------------------------- geometry
-
-function findChunk(bytes, tag) {
-  // The trailing chunk region is not reliably contiguous, so scan for the tag
-  // rather than walking a chain that breaks on the first unknown block.
-  const from = Math.max(0, bytes.length - 4 * 1024 * 1024);
-  const at = bytes.indexOf(tag, from);
-  if (at < 0) return null;
-  const count = bytes.readUInt32LE(at + 4);
-  if (at + 8 + count * 4 > bytes.length) return null;
-  const out = [];
-  for (let i = 0; i < count; i++) out.push(bytes.readUInt32LE(at + 8 + i * 4));
-  return out;
-}
-
-/**
- * Texture slot -> fileDataID, from the model's own TXID chunk.
- *
- * The header after the tag carries the byte length of the id array rather than
- * the number of ids — 44 for the eleven slots on every character model in this
- * build — so the model's own texture count is what bounds the read. An id of 0
- * means the client fills that slot from the character's customisation at load
- * time, which is exactly the slot a job's `surfaces` entry replaces.
- */
-function txidOf(bytes, textureCount) {
-  const len = bytes.readUInt32LE(4);
-  const tail = bytes.subarray(8 + len);
-  const at = tail.indexOf('TXID');
-  if (at < 0) return [];
-  const declared = tail.readUInt32LE(at + 4);
-  const fits = Math.floor((tail.length - (at + 8)) / 4);
-  const n = Math.min(fits, declared, textureCount);
-  const ids = [];
-  for (let i = 0; i < n; i++) ids.push(tail.readUInt32LE(at + 8 + i * 4));
-  return ids;
-}
-
-function loadModel(m2Path, skinPath) {
-  const bytes = fs.readFileSync(m2Path);
-  if (bytes.toString('latin1', 0, 4) !== 'MD21') {
-    throw new Error('not an MD21 model');
-  }
-  const len = bytes.readUInt32LE(4);
-  const payload = bytes.subarray(8, 8 + len);
-  const model = new M2Model();
-  model.load(payload.buffer.slice(payload.byteOffset, payload.byteOffset + payload.byteLength));
-
-  const skin = new M2SkinProfile(model);
-  const sb = fs.readFileSync(skinPath);
-  skin.load(sb.buffer.slice(sb.byteOffset, sb.byteOffset + sb.byteLength));
-
-  const floats = new Float32Array(model.vertices);
-  const count = model.vertices.byteLength / VSTRIDE;
-  const pos = new Float32Array(count * 3);
-  const uv = new Float32Array(count * 2);
-  const nrm = new Float32Array(count * 3);
-  for (let v = 0; v < count; v++) {
-    const o = v * (VSTRIDE / 4);
-    pos[v * 3] = floats[o];
-    pos[v * 3 + 1] = floats[o + 1];
-    pos[v * 3 + 2] = floats[o + 2];
-    nrm[v * 3] = floats[o + 5];
-    nrm[v * 3 + 1] = floats[o + 6];
-    nrm[v * 3 + 2] = floats[o + 7];
-    uv[v * 2] = floats[o + 8];
-    uv[v * 2 + 1] = floats[o + 9];
-  }
-
-  const lookup = skin.vertices;
-  const indices = skin.indices;
-  // A geoset id is not unique: one hair style is several skin sections that
-  // share an id and differ in both index range and texture slot (a ponytail can
-  // be one hair-textured piece plus one skin-textured base). Key by the section's
-  // position, never by its id, or the pieces collapse into one and every batch
-  // redraws the whole geoset.
-  const sections = skin.skinSections.map((s, index) => ({
-    index, id: s.id, indexStart: s.indexStart, indexCount: s.indexCount,
-  }));
-
-  // Batches belong to one section instance and carry that section's index range.
-  // Drawing a batch over the whole geoset is how a ponytail painted itself with
-  // the body atlas: two batches, two slots, both covering every triangle.
-  const slots = model.textures.map((t) => t.component);
-  const batches = new Map();
-  for (const b of skin.batches) {
-    const index = b.skinSection ? skin.skinSections.indexOf(b.skinSection) : -1;
-    if (index < 0) continue;
-    if (!batches.has(index)) batches.set(index, []);
-    batches.get(index).push({
-      layer: b.layer,
-      priorityPlane: b.priorityPlane,
-      blend: b.material ? b.material.blend : 0,
-      materialFlags: b.material ? b.material.flags : 0,
-      slot: b.textures.length ? model.textures.indexOf(b.textures[0]) : -1,
-      indexStart: b.skinSection.indexStart,
-      indexCount: b.skinSection.indexCount,
-    });
-  }
-
-  const textureCount = model.textures.length;
-  return {
-    pos, uv, nrm, count, lookup, indices, sections, batches, slots, textureCount,
-    txids: txidOf(bytes, textureCount),
-    // Which slot is the body and which is hair: the model's own texture types.
-    skinSlot: slots.indexOf(1),
-    hairSlot: slots.indexOf(6),
-    // The eye material's slot. `ChrModelTextureLayer` maps target 25 to texture
-    // type 19 on every layout, and the eyeball section is the one bound to it.
-    eyeSlot: slots.indexOf(19),
-  };
-}
 
 function triangles(mesh, sections) {
   const tris = [];
@@ -890,5 +757,5 @@ if (require.main === module) {
 
 module.exports = {
   loadModel, triangles, bustTriangles, bustFrame, headBand, portraitFrame, render, loadAtlas,
-  loadBlp, encodePng, findChunk, buildPage, resolveSurface, txidOf, drawList, draw,
+  loadBlp, encodePng, buildPage, resolveSurface, drawList, draw,
 };
