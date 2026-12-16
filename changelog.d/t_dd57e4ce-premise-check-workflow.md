@@ -12,7 +12,9 @@
   Cargo dependency or a `vendor/` file without recording its row in
   `docs/decisions/2026-12-16-prior-art-licence-screen.md`, gets
   `premise/review`. The comparison lives in `testing/premise_check.py`
-  (self-tested: one stale fixture, one current fixture, the superseded
-  branch, and the prior-art gate). The labelling policy gained the
+  (self-tested, and wired into `ci.yml`: premise staleness, the prior-art
+  gate, the verdict→label/disarm mapping, the disarm command
+  `gh pr merge --disable-auto`, and the fail-loud contract — a `gh` failure
+  exits non-zero, never a silent false PASS). The labelling policy gained the
   carry-forward rule (R8) and the premise rule (R9), and the prior-art
   screen gained a candidate register (R5).

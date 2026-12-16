@@ -13,7 +13,8 @@ itself superseded. A PR with no premises, or one that adds a Cargo dependency
 This module holds the pure comparison and prior-art detection with no git and
 no GitHub, so it unit-tests offline. The workflow drives it in three modes:
 
-- ``--self-test``    the fixtures below, exit 0
+- ``--self-test``    the fixtures below (premise states, the prior-art gate,
+                     and the verdict→label/disarm mapping + fail-loud), exit 0
 - ``--check-body``   read a PR body, resolve premises against ``origin/main``
                      with git, print the verdict (no labels — local/CI-safe)
 - ``--check-pr N``   one PR: premise check + prior-art gate + apply/clear the
@@ -162,6 +163,23 @@ def _run(cmd: list[str]) -> subprocess.CompletedProcess:
     return subprocess.run(cmd, capture_output=True, text=True)
 
 
+def _run_checked(cmd: list[str]) -> subprocess.CompletedProcess:
+    """Run a command and exit non-zero (loud) on any failure.
+
+    A gh failure must surface — a silent false PASS is worse than a visible
+    failure. The git blob inspections (``_git_blob``/``_git_content``) still
+    use ``_run``: a missing blob there is the *stale* signal, not an error.
+    """
+    p = _run(cmd)
+    if p.returncode != 0:
+        print(f"command failed (rc {p.returncode}): {' '.join(cmd)}",
+              file=sys.stderr)
+        if p.stderr.strip():
+            print(p.stderr.strip(), file=sys.stderr)
+        sys.exit(p.returncode or 1)
+    return p
+
+
 def _git_blob(path: str, ref: str = "origin/main") -> str | None:
     p = _run(["git", "rev-parse", f"{ref}:{path}"])
     return p.stdout.strip() if p.returncode == 0 else None
@@ -201,25 +219,30 @@ def check_body(body: str, resolve=_resolve) -> tuple[str, list[str]]:
 
 
 def _gh(repo: str, *args: str) -> subprocess.CompletedProcess:
-    return _run(["gh", "--repo", repo, *args])
+    return _run_checked(["gh", "--repo", repo, *args])
 
 
 def _label(repo: str, pr: str, label: str, add: bool) -> None:
     # REST (not `gh pr edit`) — the latter's GraphQL needs read:org /
     # read:discussion scopes a repo-scoped GITHUB_TOKEN does not carry.
     if add:
-        _run(["gh", "api", "--method", "POST",
-              f"repos/{repo}/issues/{pr}/labels", "-f", f"labels[]={label}"])
+        _run_checked(["gh", "api", "--method", "POST",
+                      f"repos/{repo}/issues/{pr}/labels", "-f", f"labels[]={label}"])
     else:
         encoded = urllib.parse.quote(label, safe="")
-        _run(["gh", "api", "--method", "DELETE",
-              f"repos/{repo}/issues/{pr}/labels/{encoded}"])
+        _run_checked(["gh", "api", "--method", "DELETE",
+                      f"repos/{repo}/issues/{pr}/labels/{encoded}"])
 
 
 def _disarm(repo: str, pr: str) -> None:
-    # Idempotent: 404 (never armed) is fine.
-    _run(["gh", "api", "--method", "DELETE",
-          f"repos/{repo}/pulls/{pr}/auto_merge", "--silent"])
+    # `gh pr merge --disable-auto` is the real disarm: the REST pulls API has
+    # no auto_merge endpoint (enable/disable is GraphQL-only). Skip when not
+    # armed so a never-armed PR does not fail the run; a real disarm failure
+    # still exits loudly through _gh.
+    armed = _gh(repo, "pr", "view", pr, "--json", "autoMergeRequest",
+                "--jq", ".autoMergeRequest != null").stdout.strip() == "true"
+    if armed:
+        _gh(repo, "pr", "merge", pr, "--disable-auto")
 
 
 def _apply_verdict(repo: str, pr: str, verdict: str) -> None:
@@ -242,14 +265,25 @@ def _repo_from_git() -> str:
     return m.group(1) if m else ""
 
 
-def check_pr(repo: str, pr: str) -> str:
-    body = _gh(repo, "pr", "view", pr, "--json", "body", "--jq", ".body").stdout
-    patch = _gh(repo, "pr", "diff", pr, "--patch").stdout
-    verdict, stale_paths = check_body(body)
+def decide(body: str, patch: str, resolve=_resolve) -> tuple[str, list[str]]:
+    """Return ``(verdict, stale_paths)`` from a PR body + patch, pure (no I/O).
+
+    The premise verdict from ``check_body`` plus the prior-art gate: a PR
+    whose premises are ok but that adds a dependency/vendor file without the
+    matching prior-art row is downgraded to ``review``.
+    """
+    verdict, stale_paths = check_body(body, resolve=resolve)
     if verdict == "ok":
         parsed = parse_pr_diff(patch)
         if parsed["requires_prior_art"] and not parsed["prior_art_row_added"]:
             verdict = "review"
+    return verdict, stale_paths
+
+
+def check_pr(repo: str, pr: str) -> str:
+    body = _gh(repo, "pr", "view", pr, "--json", "body", "--jq", ".body").stdout
+    patch = _gh(repo, "pr", "diff", pr, "--patch").stdout
+    verdict, stale_paths = decide(body, patch)
     _apply_verdict(repo, pr, verdict)
     if verdict == "stale":
         print(f"premise_check PR {pr}: STALE — {', '.join(stale_paths)}")
@@ -326,7 +360,105 @@ def _self_test() -> None:
     if not parsed_row["prior_art_row_added"]:
         fail("premise_check", "prior-art-row", "a row in the screen doc was not seen")
 
-    print("premise_check OK: 2 stale/ok fixtures + superseded + parse + prior-art agree")
+    # Verdict -> label/disarm mapping, fixture-driven with recorded effects
+    # (the "planted runs"): a stale premise -> premise/stale + disarm, a
+    # missing prior-art row -> premise/review, a missing Premises block ->
+    # premise/review, and a clean body -> no label.
+    applied: list[tuple[str, bool]] = []   # (label, add)
+    disarms: list[str] = []
+
+    def fake_label(repo, pr, label, add):
+        applied.append((label, add))
+
+    def fake_disarm(repo, pr):
+        disarms.append(pr)
+
+    ok_body = "## Premises\n- docs/decisions/a.md@{}\n".format("a" * 40)
+    stale_body = "## Premises\n- docs/decisions/a.md@{}\n".format("a" * 40)
+
+    def ok_resolve(path, ref="origin/main"):
+        return ("a" * 40, ok_header)
+
+    def stale_resolve(path, ref="origin/main"):
+        return ("b" * 40, ok_header)
+
+    global _label, _disarm
+    real_label, real_disarm = _label, _disarm
+    _label, _disarm = fake_label, fake_disarm
+    try:
+        # stale premise: the cited blob moved -> premise/stale + disarm
+        verdict, _ = decide(stale_body, "", resolve=stale_resolve)
+        _apply_verdict("O/R", "7", verdict)
+        if verdict != "stale":
+            fail("premise_check", "plant-stale", f"expected stale, got {verdict}")
+        if (STALE_LABEL, True) not in applied or disarms != ["7"]:
+            fail("premise_check", "plant-stale-side-effects",
+                 f"stale should set {STALE_LABEL} + disarm, got labels={applied} disarm={disarms}")
+
+        # missing prior-art row: ok premises + a Cargo dep with no screen row
+        applied.clear()
+        disarms.clear()
+        verdict, _ = decide(ok_body, cargo, resolve=ok_resolve)
+        _apply_verdict("O/R", "8", verdict)
+        if verdict != "review" or (REVIEW_LABEL, True) not in applied:
+            fail("premise_check", "plant-prior-art",
+                 f"cargo-no-row should set {REVIEW_LABEL}, got verdict={verdict} labels={applied}")
+
+        # missing Premises block -> premise/review
+        applied.clear()
+        disarms.clear()
+        verdict, _ = decide("# Title\n\n## Body\n", "", resolve=ok_resolve)
+        _apply_verdict("O/R", "9", verdict)
+        if verdict != "review" or (REVIEW_LABEL, True) not in applied:
+            fail("premise_check", "plant-missing-block",
+                 f"no premises should set {REVIEW_LABEL}, got verdict={verdict} labels={applied}")
+
+        # clean: ok premises, no prior-art signal -> no label added, no disarm
+        # (the ok path still *clears* both labels, add=False)
+        applied.clear()
+        disarms.clear()
+        verdict, _ = decide(ok_body, clean, resolve=ok_resolve)
+        _apply_verdict("O/R", "10", verdict)
+        if verdict != "ok" or any(add for _, add in applied) or disarms:
+            fail("premise_check", "plant-clean",
+                 f"clean should add nothing, got verdict={verdict} labels={applied} disarm={disarms}")
+    finally:
+        _label, _disarm = real_label, real_disarm
+
+    # The disarm command is `gh pr merge N --disable-auto` (the REST pulls API
+    # has no auto_merge endpoint).
+    disarm_calls: list[tuple[str, ...]] = []
+
+    def fake_gh(repo, *args):
+        if "view" in args:
+            return subprocess.CompletedProcess(["gh"], 0, "true", "")
+        disarm_calls.append(args)
+        return subprocess.CompletedProcess(["gh"], 0, "", "")
+
+    global _gh
+    real_gh = _gh
+    _gh = fake_gh
+    try:
+        _disarm("O/R", "7")
+    finally:
+        _gh = real_gh
+    if disarm_calls != [("pr", "merge", "7", "--disable-auto")]:
+        fail("premise_check", "disarm-cmd",
+             f"_disarm issued {disarm_calls!r}; want `gh --repo <repo> pr merge 7 --disable-auto`")
+
+    # Fail-loud: a failing command must exit non-zero, never return silently.
+    try:
+        _run_checked(["sh", "-c", "echo gh failed >&2; exit 3"])
+    except SystemExit as e:
+        if e.code != 3:
+            fail("premise_check", "checked-rc", f"_run_checked exited {e.code}, want 3")
+    else:
+        fail("premise_check", "checked-no-exit",
+             "_run_checked returned on rc 3 instead of exiting non-zero")
+
+    print("premise_check OK: 2 stale/ok fixtures + superseded + parse + prior-art "
+          "+ 3 planted verdicts (stale->premise/stale, prior-art->premise/review, "
+          "missing-block->premise/review) + disarm-cmd + fail-loud agree")
 
 
 def main(argv: list[str]) -> int:
