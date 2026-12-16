@@ -56,6 +56,20 @@ jobs:
       - name: the test run was not empty
         run: cargo test --workspace --locked -- --list | grep -q "test"
         working-directory: data
+      - name: the avatar bake is decoder-proof (npm-free; parser + decoder self-tests)
+        # The avatar bake (archive_avatars -> avatar_look -> render_batch ->
+        # render_bust -> m2parse.js) used to source both BLP decode and M2/SKIN
+        # geometry from the npm @wowserhq/format decoder, which was deleted when
+        # the icon decoder moved to the Rust blp-decode bin. This gate refuses a
+        # re-added npm path by name (avatar-npm-free) and runs both self-tests;
+        # m2parse.js --self-test decodes a synthetic BLP through the real
+        # blp-decode bin above, so a future decoder deletion fails here instead
+        # of silently under the bake.
+        env:
+          NOTTHOTT_BLP_DECODE: data/target/debug/blp-decode
+        run: |
+          python3 testing/avatar_gate.py
+          python3 testing/avatar_gate.py --self-test
       - name: site renderer builds
         run: cargo build --locked
         working-directory: site/render
