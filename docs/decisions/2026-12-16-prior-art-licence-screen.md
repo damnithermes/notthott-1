@@ -82,3 +82,14 @@ These findings from the screen are open:
    permissive; forge-gamedata (GPL-3.0-or-later, Rust) is a crate that can be
    linked once the declaration is AGPL. Its licence exceptions (guide packs,
    skin addons) do not cover its own code.
+
+## R5 — The candidate register
+
+The screen's record of what was weighed and rejected is a table here, not a
+memory. The premise check (`.github/workflows/premise-check.yml`) requires
+that a PR which adds a Cargo dependency or a file under `vendor/` add its
+row in the same PR.
+
+| candidate | licence | activity | size | fit | verdict |
+|---|---|---|---|---|---|
+
