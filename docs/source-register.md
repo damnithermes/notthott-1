@@ -12,7 +12,7 @@ owns which field. A register row without a committed probe verdict is
 | 2 | Game Data API (OAuth; creds in host env, never printed) | additional source, not a general authority tier (`docs/data-precedence.md` line 26) | api-census probe (market lane brief) | re-run with each market capture | **not-yet** until the market lane lands a committed `api-census.json` |
 | 3 | Forever armory (Blizzard web, unauthenticated) | feeds the character-state path (`armory_parse.py`, proven) | armory-surface census: character proven; probe guild, realm, search and the SPA's JSON endpoints; named refusal per 404 | per build | **LANDED** via #554 / 7b24028f: 18 fixed paths; character page + 4 SSR sub-pages (`/character/saint-durgen`, `/achievements`, `/pvp`, `/collections`, `/reputation`) = 200 + SSR payload via the `characterProfileInitialState` marker; guild = 200 shell (SPA-only, roster behind `/graphql` persisted queries, unpersisted POST 400); realm list / search / roster tab / gear tab / character index = named refusals (404 absent or 500 shell, no payload). No quest log anywhere — that is the addon's dump. Committed: `data/importer/armory-census.json` + 18 captures |
 | 4 | Forever server world DB (owner-staged) | tier 2 authority (drops, vendor stock, spawns — what the client cannot answer) | the KB/dump refresh | kb-refresh tick | **not-yet** — owner-staged input not present |
-| 5 | The addon (volunteer, opt-in) | tier 3 | the dump import pipeline | in flight (R6) | **in flight** — addon v1 #542 merged; import proof pending t_a8b5a937 (planted `NotthottAddonDB` dump + all 57 `HermesAddonDB` captures) |
+| 5 | The addon (volunteer, opt-in) | tier 3 | the dump import pipeline | in flight (R6) | **in flight** — addon v1 #542 merged; the Lua addon is live in `notthott-addon` v0.25.0; import proof pending t_b023a35b (planted `NotthottAddonDB` dump + all 57 `HermesAddonDB` captures) |
 
 Rules from comment 135, verbatim in force:
 
@@ -38,7 +38,7 @@ Rules from comment 135, verbatim in force:
 - The armory probe re-runs per build and reports named refusals, not
   assumptions; the guild roster's absence at the probed paths is bounded to
   those paths.
-- The addon row moves only when t_a8b5a937 lands its import proof; #542's
+- The addon row moves only when t_b023a35b lands its import proof; #542's
   merge is the v1 surface, not the import verdict.
 
 This is an internal document: no new gate, no crawler, no Wowhead pull. The

@@ -30,7 +30,7 @@ appear in this table.
 |---|---|---|
 | `site/` | the rendered product: static pages pre-generated from the databases, their templates and static assets | its own pages, templates, assets |
 | `data/` | the data engine: the Rust workspace, provenance types, the importer (when it moves in), the databases' schema and build | its own crates, schema, build scripts |
-| `addon/` | the in-game collector: the Lua addon, its saved-data format and export | its own Lua, TOC, export format |
+| `addon/` | the notthott-side contract for the in-game collector: accepted saved-data roots, the dump-format pointer, the importer path into `data/` | its own contract docs and the export path; the Lua lives in the `notthott-addon` repo |
 
 Nothing else. A new module is a founding-intent-level decision, not a
 convenience.
@@ -43,8 +43,9 @@ proof) and the item-slice fixture; `site/` carries the static renderer
 (`site/render`), committed goldens (`site/golden`), and the systemd serve
 unit (`site/serve`, :8765, the owner's NPM fronts it). `CAPABILITIES.md`
 row 1 stays `not-yet` until a visitor reaches an item page at a URL —
-fixture-backed pages are not visitor-reachable. `addon/` is still empty on
-purpose. Do not import code, databases or gate scripts from the predecessor
+fixture-backed pages are not visitor-reachable. The Lua addon lives in its own
+repo (`notthott-addon`, v0.25.0); `addon/` here holds only the contract docs.
+Do not import code, databases or gate scripts from the predecessor
 tree (`ianweedlun/notthott`) except by explicit owner decision; the
 contracts survive, the code does not. One owner decision stands recorded:
 the predecessor public snapshot
