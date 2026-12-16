@@ -1,0 +1,20 @@
+name: lab-label-fixture
+
+# Scratch fixture only: simulates a crew seat applying verify/pass after the
+# PR opened. Not part of the fix; the real trigger is the labeled event.
+on:
+  push:
+    branches: [lab/probe]
+
+permissions:
+  contents: read
+  pull-requests: write
+
+jobs:
+  label:
+    runs-on: ubuntu-latest
+    steps:
+      - name: apply verify/pass to PR #5
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: gh api -X POST repos/damnithermes/notthott-1/issues/5/labels -f 'names[]=verify/pass'
