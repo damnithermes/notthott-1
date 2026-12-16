@@ -364,6 +364,12 @@ dependencies = [
 ]
 
 [[package]]
+name = "glam"
+version = "0.31.1"
+source = "registry+https://github.com/rust-lang/crates.io-index"
+checksum = "556f6b2ea90b8d15a74e0e7bb41671c9bdf38cd9f78c284d750b9ce58a2b5be7"
+
+[[package]]
 name = "half"
 version = "2.7.1"
 source = "registry+https://github.com/rust-lang/crates.io-index"
@@ -531,6 +537,14 @@ source = "registry+https://github.com/rust-lang/crates.io-index"
 checksum = "0fae87c125b03c1d2c0150c90365d7d6bcc53fb73a9acaef207d2d065860f062"
 dependencies = [
  "imgref",
+]
+
+[[package]]
+name = "m2-geometry"
+version = "0.1.0"
+dependencies = [
+ "serde_json",
+ "wow-m2",
 ]
 
 [[package]]
@@ -1165,6 +1179,20 @@ dependencies = [
  "log",
  "texpresso",
  "thiserror",
+]
+
+[[package]]
+name = "wow-m2"
+version = "0.7.0"
+dependencies = [
+ "anyhow",
+ "bitflags",
+ "bytes",
+ "glam",
+ "log",
+ "memchr",
+ "thiserror",
+ "wow-blp",
 ]
 
 [[package]]

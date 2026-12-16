@@ -37,11 +37,87 @@
  *   node render_bust.js --job job.json
  */
 const fs = require('fs');
+const os = require('os');
+const path = require('path');
 const zlib = require('zlib');
+const { spawnSync } = require('child_process');
 
-// Geometry and BLP textures come from ./m2parse.js (the M2/SKIN parser and the
-// Rust `blp-decode` bin); this file only draws.
-const { loadModel, decodeBlp } = require('./m2parse.js');
+// Geometry and BLP textures come from the Rust bins — `m2-geometry` (the M2 +
+// SKIN parse through the vendored warcraft-rs wow-m2 MD20 path) and
+// `blp-decode` (the BLP decoder). This file only draws; it never reads M2/SKIN
+// bytes itself.
+const BLP_DECODE = process.env.NOTTHOTT_BLP_DECODE || 'blp-decode';
+const M2_GEOMETRY = process.env.NOTTHOTT_M2_GEOMETRY || 'm2-geometry';
+
+/* `blp-decode` writes an 8-bit RGBA PNG with a single IDAT and a filter-`none`
+ * byte on every scanline. That shape is known, so reading it back is a fixed
+ * inflate-and-strip, not a PNG decoder. */
+function decodePng(bytes) {
+  if (bytes.toString('latin1', 0, 8) !== '\x89PNG\r\n\x1a\n') {
+    throw new Error('decoder produced a non-PNG');
+  }
+  let at = 8, width = 0, height = 0;
+  const idat = [];
+  while (at < bytes.length) {
+    const len = bytes.readUInt32BE(at);
+    const kind = bytes.toString('latin1', at + 4, at + 8);
+    const data = bytes.subarray(at + 8, at + 8 + len);
+    if (kind === 'IHDR') { width = data.readUInt32BE(0); height = data.readUInt32BE(4); }
+    else if (kind === 'IDAT') idat.push(data);
+    at += 12 + len;
+  }
+  if (!width || !height) throw new Error('decoder PNG has no IHDR');
+  const raw = zlib.inflateSync(Buffer.concat(idat));
+  const stride = width * 4;
+  if (raw.length !== height * (stride + 1)) {
+    throw new Error(`decoder PNG inflated to ${raw.length} bytes, expected ${height * (stride + 1)}`);
+  }
+  const rgba = Buffer.alloc(height * stride);
+  for (let y = 0; y < height; y++) {
+    raw.copy(rgba, y * stride, y * (stride + 1) + 1, (y + 1) * (stride + 1));
+  }
+  return { width, height, rgba };
+}
+
+/** A BLP -> {width, height, rgba}, first mip only, via the blp-decode bin. */
+function decodeBlp(blpPath) {
+  const dir = fs.mkdtempSync(path.join(os.tmpdir(), 'blp-'));
+  try {
+    const manifest = path.join(dir, 'batch.json');
+    const png = path.join(dir, 'out.png');
+    fs.writeFileSync(manifest, JSON.stringify([{ blp: blpPath, png }]));
+    const run = spawnSync(BLP_DECODE, ['--manifest', manifest], { encoding: 'utf8' });
+    if (run.status !== 0) {
+      throw new Error(`blp-decode failed for ${blpPath}: ${((run.stderr || '') + (run.stdout || '')).trim()}`);
+    }
+    if (!fs.existsSync(png)) throw new Error(`blp-decode produced no PNG for ${blpPath}`);
+    return decodePng(fs.readFileSync(png));
+  } finally {
+    fs.rmSync(dir, { recursive: true, force: true });
+  }
+}
+
+/** Load an M2 + external .skin into the geometry the renderer draws, via the
+ * `m2-geometry` bin; this file only turns its JSON back into the typed arrays
+ * the rasteriser walks. */
+function loadModel(m2Path, skinPath) {
+  const run = spawnSync(M2_GEOMETRY, ['--m2', m2Path, '--skin', skinPath], {
+    encoding: 'utf8', maxBuffer: 128 * 1024 * 1024,
+  });
+  if (run.status !== 0) {
+    throw new Error(`m2-geometry failed for ${m2Path}: ${((run.stderr || '') + (run.stdout || '')).trim()}`);
+  }
+  const mesh = JSON.parse(run.stdout);
+  mesh.pos = new Float32Array(mesh.pos);
+  mesh.nrm = new Float32Array(mesh.nrm);
+  mesh.uv = new Float32Array(mesh.uv);
+  mesh.lookup = new Uint16Array(mesh.lookup);
+  mesh.indices = new Uint16Array(mesh.indices);
+  const batches = new Map();
+  for (const [key, value] of Object.entries(mesh.batches)) batches.set(Number(key), value);
+  mesh.batches = batches;
+  return mesh;
+}
 
 const loadBlp = decodeBlp;      // a BLP -> {width, height, rgba}, first mip only
 const loadAtlas = decodeBlp;    // kept under the old name: one atlas is one image
