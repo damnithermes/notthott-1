@@ -14,8 +14,10 @@ from __future__ import annotations
 
 import json
 import os
+import shutil
 import subprocess
 import sys
+import tempfile
 import time
 
 
@@ -62,11 +64,20 @@ def blobs_unchanged(files, blobs_verified, blobs_new):
     return True
 
 
-def carry_decision(*, update_branch_ok, files, blobs_verified, blobs_new):
+def carry_decision(*, update_branch_ok, files, blobs_verified, blobs_new,
+                  shape_ok=True):
     """Decide carry-forward vs reset. Returns one of
-    'forward', 'conflict', 'drift' (blobs changed without an update-branch error)."""
+    'forward', 'conflict', 'drift' (blobs changed or the head is not the
+    update-branch merge without an update-branch error).
+
+    A carry is only safe when new_head is the update-branch merge of
+    verified_head with mainline: any other head means a commit landed after
+    the verify, so the pass no longer covers the tree.
+    """
     if not update_branch_ok:
         return "conflict"
+    if not shape_ok:
+        return "drift"
     if not blobs_unchanged(files, blobs_verified, blobs_new):
         return "drift"
     return "forward"
@@ -154,29 +165,65 @@ def _update_branch(number):
     return p.returncode == 0, p
 
 
-def _git(*args):
-    p = _run(["git", *args])
+def _git(*args, cwd=None):
+    p = subprocess.run(["git", *args], capture_output=True, text=True, cwd=cwd)
     if p.returncode != 0:
         raise SystemExit(f"git {' '.join(args)} failed: {p.stderr.strip()}")
     return p.stdout
 
 
-def _blob(ref, path):
-    p = _run(["git", "rev-parse", f"{ref}:{path}"])
+def _blob(ref, path, cwd=None):
+    p = subprocess.run(["git", "rev-parse", f"{ref}:{path}"],
+                       capture_output=True, text=True, cwd=cwd)
     return p.stdout.strip() if p.returncode == 0 else None
 
 
-def _compare_blobs(verified_head, new_head):
-    merge_base = _git("merge-base", "HEAD", new_head).strip()
-    files = _git("diff", "--name-only", merge_base, verified_head).splitlines()
-    verified = {f: _blob(verified_head, f) for f in files}
-    new = {f: _blob(new_head, f) for f in files}
+def owned_files(base, verified_head, cwd=None):
+    """The files the PR itself owns: its commits since the merge base with base.
+
+    The merge base is taken with the *verified* head and mainline, never with
+    the new head. After an update-branch merge the merge base is main's tip, so
+    diffing against the new head would list mainline-only files as PR-owned and
+    report drift for unchanged PR content.
+    """
+    merge_base = _git("merge-base", base, verified_head, cwd=cwd).strip()
+    return _git("diff", "--name-only", merge_base, verified_head,
+                cwd=cwd).splitlines()
+
+
+def _compare_blobs(verified_head, new_head, base="HEAD", cwd=None):
+    files = owned_files(base, verified_head, cwd=cwd)
+    verified = {f: _blob(verified_head, f, cwd=cwd) for f in files}
+    new = {f: _blob(new_head, f, cwd=cwd) for f in files}
     return files, verified, new
+
+
+def update_branch_shape_ok(verified_head, new_head, base="HEAD", cwd=None):
+    """True when new_head is the update-branch merge of verified_head.
+
+    GitHub's update-branch creates a two-parent merge: the PR head as first
+    parent and mainline as second. Any other head — a post-verify push, a
+    rebase, a force-move — means the tree is not the verified content, so the
+    pass must not carry it. Checking the second parent is mainline (an
+    ancestor of base) keeps a crafted merge from passing as an update-branch.
+    """
+    parents = _git("rev-list", "--parents", "-n", "1", new_head, cwd=cwd).split()
+    if len(parents) != 3 or parents[1] != verified_head:
+        return False
+    check = subprocess.run(
+        ["git", "merge-base", "--is-ancestor", parents[2], base],
+        capture_output=True, text=True, cwd=cwd)
+    return check.returncode == 0
 
 
 def cmd_carry_forward():
     prs = json.loads(gh("pr", "list", "--state", "open", "--label", "verify/pass",
                         "--json", "number,headRefOid,isCrossRepository"))
+    # The update-branch merge can be based on a mainline newer than the
+    # checkout (we wait for the head to move), so compare against the fetched
+    # tip rather than the checked-out HEAD.
+    _git("fetch", "-q", "origin", "main")
+    base = "origin/main"
     for pr in prs:
         number = str(pr["number"])
         if carry_skips(pr):
@@ -197,20 +244,26 @@ def cmd_carry_forward():
                "--match-head-commit", verified_head)
             continue
         _git("fetch", "-q", "origin", f"refs/pull/{number}/head")
-        files, verified, new = _compare_blobs(verified_head, new_head)
+        shape_ok = update_branch_shape_ok(verified_head, new_head, base=base)
+        files, verified, new = _compare_blobs(verified_head, new_head, base=base)
         decision = carry_decision(
             update_branch_ok=True,
             files=files,
             blobs_verified=verified,
             blobs_new=new,
+            shape_ok=shape_ok,
         )
         if decision == "forward":
             print(f"  FORWARD: {len(files)} owned file(s) unchanged at {new_head[:12]}")
             gh("pr", "edit", number, "--add-label", "carry/forward")
             gh("pr", "merge", number, "--auto", "--squash",
                "--match-head-commit", new_head)
+        elif decision == "drift" and not shape_ok:
+            print(f"  HEAD MOVED: {new_head[:12]} is not the update-branch merge of "
+                  f"the verified head {verified_head[:12]} — verify no longer holds")
+            _reset_to_pending(number)
         else:
-            print(f"  {decision.upper()}: owned file(s) changed; verify no longer holds")
+            print(f"  DRIFT: owned file(s) changed; verify no longer holds")
             _reset_to_pending(number)
 
 
@@ -238,6 +291,50 @@ def _wait_for_new_head(number, old_head, timeout=180, step=5):
 
 
 # --- self-test -----------------------------------------------------------
+
+def _carry_fixture():
+    """Real-git fixture for carry-forward regressions.
+
+    The PR owns a.txt; mainline later changes README.md; new_head is the
+    update-branch merge of the verified PR head with mainline. Returns
+    (dir, verified_head, new_head, main_tip, git_helper).
+    """
+    d = tempfile.mkdtemp(prefix="auto-merge-self-test-")
+
+    def g(*args):
+        p = subprocess.run(["git", *args], cwd=d, capture_output=True, text=True)
+        if p.returncode != 0:
+            raise RuntimeError(f"git {' '.join(args)}: {p.stderr.strip()}")
+        return p.stdout.strip()
+
+    g("init", "-q")
+    g("branch", "-M", "main")
+    g("config", "user.name", "Self-Test")
+    g("config", "user.email", "self-test@example.invalid")
+    g("config", "commit.gpgsign", "false")
+
+    def commit(msg, a=None, readme=None):
+        if a is not None:
+            with open(os.path.join(d, "a.txt"), "w") as f:
+                f.write(a)
+        if readme is not None:
+            with open(os.path.join(d, "README.md"), "w") as f:
+                f.write(readme)
+        g("add", "-A")
+        g("commit", "-q", "-m", msg)
+
+    commit("base", "a-base\n", "readme-base\n")
+    g("checkout", "-q", "-b", "feature")
+    commit("pr change", "a-pr\n", None)
+    verified = g("rev-parse", "HEAD")
+    g("checkout", "-q", "main")
+    commit("main change", None, "readme-main\n")
+    main_tip = g("rev-parse", "HEAD")
+    g("checkout", "-q", "feature")
+    g("merge", "-q", "--no-edit", "main")
+    new_head = g("rev-parse", "HEAD")
+    return d, verified, new_head, main_tip, g
+
 
 def _self_test():
     failures = []
@@ -330,6 +427,94 @@ def _self_test():
           carry_decision(update_branch_ok=True, files=files,
                          blobs_verified={"a.txt": "1", "b.txt": "2"},
                          blobs_new={"a.txt": "1", "b.txt": "3"}) == "drift")
+
+    # Real-git regressions for the carry-forward decision. The PR owns a.txt;
+    # mainline moves README.md; new_head is GitHub's update-branch merge (two
+    # parents, first == verified, second == main).
+    d, verified, new_head, main_tip, g = _carry_fixture()
+    try:
+        files, verified_blobs, new_blobs = _compare_blobs(
+            verified, new_head, base="main", cwd=d)
+        shape_ok = update_branch_shape_ok(verified, new_head, base="main", cwd=d)
+        parents = g("rev-list", "--parents", "-n", "1", new_head).split()
+        check("carry forward when PR-owned blob unchanged but mainline file moved",
+              files == ["a.txt"]
+              and blobs_unchanged(files, verified_blobs, new_blobs)
+              and len(parents) == 3 and parents[1] == verified
+              and parents[2] == main_tip
+              and carry_decision(update_branch_ok=True, files=files,
+                                 blobs_verified=verified_blobs,
+                                 blobs_new=new_blobs, shape_ok=shape_ok) == "forward")
+
+        # Harness D: a new commit on top of the verified head is not the
+        # update-branch merge, even when the PR-owned blobs are unchanged. The
+        # merge-base fix alone would forward these; the shape guard must reset.
+        with open(os.path.join(d, "c.txt"), "w") as f:
+            f.write("new\n")
+        g("add", "c.txt")
+        g("commit", "-q", "-m", "post-verify new file")
+        moved_new = g("rev-parse", "HEAD")
+        files_d, verified_d, new_d = _compare_blobs(
+            verified, moved_new, base="main", cwd=d)
+        shape_d = update_branch_shape_ok(verified, moved_new, base="main", cwd=d)
+        check("reset when a new file lands after verify",
+              files_d == ["a.txt"]
+              and not shape_d
+              and carry_decision(update_branch_ok=True, files=files_d,
+                                 blobs_verified=verified_d, blobs_new=new_d,
+                                 shape_ok=shape_d) == "drift")
+
+        with open(os.path.join(d, "README.md"), "w") as f:
+            f.write("readme-post-verify\n")
+        g("add", "README.md")
+        g("commit", "-q", "-m", "post-verify unrelated edit")
+        moved_edit = g("rev-parse", "HEAD")
+        files_e, verified_e, new_e = _compare_blobs(
+            verified, moved_edit, base="main", cwd=d)
+        shape_e = update_branch_shape_ok(verified, moved_edit, base="main", cwd=d)
+        check("reset when an unrelated post-verify edit lands",
+              files_e == ["a.txt"]
+              and not shape_e
+              and carry_decision(update_branch_ok=True, files=files_e,
+                                 blobs_verified=verified_e, blobs_new=new_e,
+                                 shape_ok=shape_e) == "drift")
+
+        # A merge with a non-mainline second parent is not an update-branch
+        # merge, even with the verified head as first parent.
+        g("checkout", "-q", "-b", "side", "main~1")
+        with open(os.path.join(d, "side.txt"), "w") as f:
+            f.write("side\n")
+        g("add", "side.txt")
+        g("commit", "-q", "-m", "side commit")
+        g("checkout", "-q", "-b", "crafted", verified)
+        g("merge", "-q", "--no-edit", "side")
+        crafted = g("rev-parse", "HEAD")
+        shape_c = update_branch_shape_ok(verified, crafted, base="main", cwd=d)
+        check("reset when the merge's second parent is not mainline",
+              not shape_c
+              and carry_decision(
+                  update_branch_ok=True, files=["a.txt"],
+                  blobs_verified={"a.txt": "1"}, blobs_new={"a.txt": "1"},
+                  shape_ok=shape_c) == "drift")
+
+        # A PR-owned blob that changed must drift. Call with shape_ok=True to
+        # prove the owned-blob comparison itself catches it, independent of
+        # the head shape.
+        with open(os.path.join(d, "a.txt"), "w") as f:
+            f.write("a-pr-later\n")
+        g("add", "a.txt")
+        g("commit", "-q", "-m", "post-verify PR change")
+        moved_blob = g("rev-parse", "HEAD")
+        files_f, verified_f, new_f = _compare_blobs(
+            verified, moved_blob, base="main", cwd=d)
+        check("drift when a PR-owned blob changed",
+              files_f == ["a.txt"]
+              and not blobs_unchanged(files_f, verified_f, new_f)
+              and carry_decision(update_branch_ok=True, files=files_f,
+                                 blobs_verified=verified_f, blobs_new=new_f,
+                                 shape_ok=True) == "drift")
+    finally:
+        shutil.rmtree(d, ignore_errors=True)
 
     if failures:
         print(f"SELF-TEST FAIL: {len(failures)} case(s):")

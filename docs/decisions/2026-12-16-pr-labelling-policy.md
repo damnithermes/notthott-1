@@ -97,9 +97,12 @@ A real push triggers the synchronize handler, which resets `verify/pass` to
 The one exception is the workflow's own `update-branch` merge (a push to
 main carries open `verify/pass` PRs forward): it updates the branch without
 rebasing, and keeps the pass only where every file the PR owns is unchanged
-at the new head, marking the carry with `carry/forward`. Where an owned file
-changed, or the update conflicts, the pass resets to `verify/pending` and the
-conflict is left for a person.
+at the new head, marking the carry with `carry/forward`. The carried head
+must still be that update-branch merge — two parents, first the verified
+head, second an ancestor of main; a post-verify commit, a new file, an
+unrelated edit, or a merge with a non-mainline second parent resets to
+`verify/pending`. Where an owned file changed, or the update conflicts, the
+pass resets to `verify/pending` and the conflict is left for a person.
 
 Running `gh pr merge --auto` directly is an arming defect, not an agent
 action; a verify that does not land in a merge is a label defect, not a

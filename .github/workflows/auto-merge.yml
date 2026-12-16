@@ -91,8 +91,11 @@ jobs:
   carry-forward-on-main:
     # When main advances, carry each open verify/pass PR forward: update-branch
     # (never rebase), and keep verify/pass only where the PR's own files are
-    # unchanged at the new head. Fork PRs are skipped in the driver: they can
-    # never be armed and must never be merged with this job's token.
+    # unchanged at the new head AND the head is still that update-branch merge
+    # (two parents, first the verified head, second mainline). A post-verify
+    # commit, new file, unrelated edit, or non-mainline merge resets. Fork PRs
+    # are skipped in the driver: they can never be armed and must never be
+    # merged with this job's token.
     if: github.event_name == 'push' && github.ref == 'refs/heads/main'
     runs-on: ubuntu-latest
     concurrency:
