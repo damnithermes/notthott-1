@@ -17,4 +17,4 @@ jobs:
       - name: apply arm labels to PR #6
         env:
           GH_TOKEN: ${{ github.token }}
-        run: gh pr edit 6 --repo damnithermes/notthott-1 --add-label verify/pass --add-label wave/test
+        run: gh pr edit 6 --repo damnithermes/notthott-1 --add-label verify/pass --add-label wave/test --add-label scope/test
