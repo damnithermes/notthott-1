@@ -1,0 +1,36 @@
+name: premise-check
+
+on:
+  pull_request:
+    types: [opened, reopened, synchronize, edited, ready_for_review]
+  push:
+    branches: [main]
+
+permissions:
+  contents: read
+  pull-requests: write
+
+jobs:
+  premise:
+    if: github.event_name == 'pull_request'
+    runs-on: ubuntu-latest
+    env:
+      GH_TOKEN: ${{ github.token }}
+    steps:
+      - uses: actions/checkout@v4
+      - name: fetch main for the blob comparison
+        run: git fetch --depth=1 origin main:refs/remotes/origin/main
+      - name: check this PR's premises and prior-art gate
+        run: python3 testing/premise_check.py --check-pr "${{ github.event.pull_request.number }}"
+
+  rescan:
+    if: github.event_name == 'push'
+    runs-on: ubuntu-latest
+    env:
+      GH_TOKEN: ${{ github.token }}
+    steps:
+      - uses: actions/checkout@v4
+      - name: fetch main (this push is already checked out)
+        run: git fetch --depth=1 origin main:refs/remotes/origin/main
+      - name: re-check every open PR's premises against the new main
+        run: python3 testing/premise_check.py --rescan
