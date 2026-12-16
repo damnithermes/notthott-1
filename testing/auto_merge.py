@@ -49,10 +49,19 @@ def arm_decision(*, labels, state, is_draft, event_head, current_head,
     return True, ""
 
 
-def is_update_branch_merge(parent_count):
-    """A pushed head with two parents is the update-branch merge (never rebase):
-    the synchronize handler must not disarm it. An agent push is single-parent."""
-    return parent_count == 2
+def is_update_branch_merge(parents, verified_head, mainline_is_ancestor_of_base):
+    """True only for the genuine update-branch merge.
+
+    `parents` are the commit's parent SHAs, oldest first (not including the
+    commit itself). The genuine update-branch merge is two-parent: first
+    parent the previously verified head, second mainline (an ancestor of base).
+    Any other two-parent head is a crafted push — merging a branch with
+    unverified content into the PR head — and must reset verify/pass and
+    disarm rather than be skipped.
+    """
+    return (len(parents) == 2
+            and parents[0] == verified_head
+            and mainline_is_ancestor_of_base)
 
 
 def blobs_unchanged(files, blobs_verified, blobs_new):
@@ -87,6 +96,27 @@ def carry_skips(pr):
     """A fork PR is never carried: it can never be armed and must never be
     merged with the main job's token."""
     return bool(pr.get("isCrossRepository"))
+
+
+def carry_allows(pr, verified_head):
+    """True when a verify/pass PR may be carried by a main push.
+
+    The same guards as `arm_decision`: OPEN, not draft, not a fork,
+    verify/pass on the head being carried, a `wave/*` label, no hold, no cull.
+    The PR's live head must equal `verified_head`; otherwise the pass may be
+    stale and the PR must not be carried. A PR that fails any of these must
+    never be auto-merged by the carry path, even when it already carries
+    verify/pass.
+    """
+    labels = {label["name"] for label in pr.get("labels", [])}
+    return arm_decision(
+        labels=labels,
+        state=pr.get("state", "OPEN"),
+        is_draft=pr.get("isDraft", False),
+        event_head=pr.get("headRefOid", verified_head),
+        current_head=verified_head,
+        is_cross_repository=bool(pr.get("isCrossRepository")),
+    )
 
 
 # --- gh / git plumbing ---------------------------------------------------
@@ -135,13 +165,33 @@ def cmd_arm():
              "--match-head-commit", head))
 
 
+def _git_ok(*args, cwd=None):
+    return subprocess.run(["git", *args], capture_output=True, text=True,
+                          cwd=cwd).returncode == 0
+
+
 def cmd_sync():
     number = os.environ["PR_NUMBER"]
     head = os.environ["HEAD_SHA"]
     commit = json.loads(gh("api", f"repos/{repo()}/commits/{head}"))
-    parent_count = len(commit.get("parents", []))
-    if is_update_branch_merge(parent_count):
-        print(f"SKIP: head {head[:12]} is the update-branch merge; not disarming")
+    parents = commit.get("parents", [])
+    # A genuine update-branch merge has two parents: the previously verified
+    # head and mainline. Check the second parent is on origin/main before
+    # skipping disarm; any other two-parent head is a crafted push (a branch
+    # with unverified content merged into the PR head) and must reset.
+    genuine = False
+    verified_head = None
+    if len(parents) == 2:
+        verified_head = parents[0]
+        mainline_on_base = False
+        if _git_ok("fetch", "-q", "origin", "main"):
+            mainline_on_base = _git_ok("merge-base", "--is-ancestor",
+                                      parents[1], "origin/main")
+        genuine = is_update_branch_merge(parents, verified_head,
+                                        mainline_on_base)
+    if genuine:
+        print(f"SKIP: head {head[:12]} is the update-branch merge of "
+              f"{verified_head[:12]} with mainline; not disarming")
         return
     pr = pr_json(number, "labels")
     labels = {label["name"] for label in pr["labels"]}
@@ -207,11 +257,14 @@ def update_branch_shape_ok(verified_head, new_head, base="HEAD", cwd=None):
     pass must not carry it. Checking the second parent is mainline (an
     ancestor of base) keeps a crafted merge from passing as an update-branch.
     """
-    parents = _git("rev-list", "--parents", "-n", "1", new_head, cwd=cwd).split()
-    if len(parents) != 3 or parents[1] != verified_head:
+    line = _git("rev-list", "--parents", "-n", "1", new_head, cwd=cwd).split()
+    if len(line) != 3:
+        return False
+    parents = line[1:]
+    if parents[0] != verified_head:
         return False
     check = subprocess.run(
-        ["git", "merge-base", "--is-ancestor", parents[2], base],
+        ["git", "merge-base", "--is-ancestor", parents[1], base],
         capture_output=True, text=True, cwd=cwd)
     return check.returncode == 0
 
@@ -230,6 +283,23 @@ def cmd_carry_forward():
             print(f"SKIP: PR #{number} is from a fork (cross-repository) — never carried")
             continue
         verified_head = pr["headRefOid"]
+        # Re-read the live PR: the list is a snapshot, and a push between the
+        # two means verify/pass may no longer describe the current head.
+        live = pr_json(number, "state", "isDraft", "headRefOid", "labels")
+        if live["headRefOid"] != verified_head:
+            print(f"REFUSE: PR #{number} head moved from {verified_head[:12]} "
+                  f"to {live['headRefOid'][:12]} before the guard — verify/pass may be stale")
+            _reset_to_pending(number)
+            continue
+        # A PR that already carries verify/pass is not automatically
+        # carryable: run the same guards as arm_decision before either the
+        # head-moved or head-unchanged branch. A held/superseded/no-wave PR
+        # must never be auto-merged by the carry path.
+        armed, reason = carry_allows(live, verified_head)
+        if not armed:
+            print(f"REFUSE: PR #{number} not carried — {reason}")
+            _reset_to_pending(number)
+            continue
         print(f"CARRY-FORWARD: PR #{number} (verified head {verified_head[:12]})")
         ok, resp = _update_branch(number)
         if not ok:
@@ -396,10 +466,36 @@ def _self_test():
     check("carry does not skip a same-repo PR",
           not carry_skips({"number": 2, "isCrossRepository": False}))
 
+    def pr_with(labels, head="abc", cross=False):
+        return {"state": "OPEN", "isDraft": False, "headRefOid": head,
+                "isCrossRepository": cross,
+                "labels": [{"name": label} for label in labels]}
+
+    check("carry allows a clean verify/pass PR",
+          carry_allows(pr_with(good), "abc")[0])
+    check("carry refuses a held PR",
+          not carry_allows(pr_with(good | {"hold/owner-decision"}), "abc")[0])
+    check("carry refuses a superseded PR",
+          not carry_allows(pr_with(good | {"cull/superseded"}), "abc")[0])
+    check("carry refuses a no-wave PR",
+          not carry_allows(pr_with({"verify/pass", "scope/code"}), "abc")[0])
+    check("carry refuses a stale head",
+          not carry_allows(pr_with(good), "def")[0])
+    check("carry refuses a fork PR",
+          not carry_allows(pr_with(good, cross=True), "abc")[0])
+    check("carry refuses a draft PR",
+          not carry_allows({**pr_with(good), "isDraft": True}, "abc")[0])
+    check("carry refuses a closed PR",
+          not carry_allows({**pr_with(good), "state": "CLOSED"}, "abc")[0])
+
     check("single-parent push is not update-branch",
-          is_update_branch_merge(1) is False)
-    check("two-parent merge is update-branch",
-          is_update_branch_merge(2) is True)
+          is_update_branch_merge(["p"], None, False) is False)
+    check("genuine update-branch merge is update-branch",
+          is_update_branch_merge(["p", "main"], "p", True) is True)
+    check("crafted non-mainline second parent is not update-branch",
+          is_update_branch_merge(["p", "side"], "p", False) is False)
+    check("crafted first parent is not the verified head",
+          is_update_branch_merge(["x", "main"], "p", True) is False)
 
     files = ["a.txt", "b.txt"]
     check("blobs unchanged when all match",
@@ -515,6 +611,18 @@ def _self_test():
                                  shape_ok=True) == "drift")
     finally:
         shutil.rmtree(d, ignore_errors=True)
+
+    # End-to-end stub-gh fixture: a held/superseded/no-wave PR carrying
+    # verify/pass must not be carried or disarmed-skipped, while a genuine
+    # update-branch merge still carries forward and still skips disarm.
+    fixture = os.path.join(os.path.dirname(os.path.abspath(__file__)),
+                           "fixtures", "carry_guards.sh")
+    if shutil.which("bash") and os.path.exists(fixture):
+        p = subprocess.run(["bash", fixture], capture_output=True, text=True)
+        check("carry/disarm fixture passes", p.returncode == 0)
+        if p.returncode != 0:
+            print(p.stdout)
+            print(p.stderr, file=sys.stderr)
 
     if failures:
         print(f"SELF-TEST FAIL: {len(failures)} case(s):")
