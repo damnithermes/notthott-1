@@ -84,13 +84,25 @@ labels are on.
 
 ## R8 — The workflow is the only arming path
 
-Auto-merge is armed by the workflow at `.github/workflows/auto-merge.yml`,
-never by hand. A crew seat sets `verify/pass` at a cold-verified head and
-stops; the label change triggers the workflow, which refuses to arm unless
-`verify/pass` is on the current head (no push between verify and arm) and a
+Auto-merge is armed by the workflow, never by hand. A crew seat sets
+`verify/pass` at a cold-verified head and stops; the label change triggers
+`.github/workflows/auto-merge-trigger.yml` (read-only, PR merge commit), which
+hands off to `.github/workflows/auto-merge-arm.yml`. That arm job runs
+default-branch code with a write token via `workflow_run` and refuses to arm
+unless `verify/pass` is on the current head (no push between verify and arm) and a
 `wave/*` label is present, then arms squash auto-merge pinned to that head
-SHA. A held (`hold/owner-decision`) or superseded (`cull/superseded`) PR is
-never armed.
+SHA. `disarm-on-push` and `carry-forward-on-main` remain in
+`.github/workflows/auto-merge.yml`. A held (`hold/owner-decision`) or superseded
+(`cull/superseded`) PR is never armed.
+
+Why two workflows: GitHub blocks `pull_request_target` by default on public
+repositories, so the old arm job was `startup_failure` with zero jobs. The
+`pull_request` label event is not blocked; `workflow_run` then runs the arm job
+from the default branch with a write token. The arm job never checks out or
+executes PR code, and the trigger runs with a read-only token. If the repository
+later enables the `pull_request_target` Actions policy, the direct event can be
+restored, but the trigger/arm pair is the default-policy-safe path and keeps the
+write token off PR code.
 
 A real push triggers the synchronize handler, which resets `verify/pass` to
 `verify/pending` and disarms auto-merge — a pushed head never stays armed.
