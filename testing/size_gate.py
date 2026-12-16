@@ -117,20 +117,30 @@ def pages(dist: Path) -> list[Path]:
 
 
 def check_css_asset(dist: Path) -> str:
-    """The asset exists, exactly once, and returns its sha256 hex."""
+    """The stylesheets exist and return site.css's sha256 hex.
+
+    Two assets: site.css (every page) and ask.css (the /ask/ surface).
+    A stray beside the two is a defect — no silent third sheet."""
     css = dist / CSS_PATH
     if not css.is_file():
         fail("css-asset-exists",
              f"{CSS_PATH} is missing — every page links it, so the link is "
              f"a 404 wearing a <link> tag")
-    strays = [p.relative_to(dist) for p in dist.glob("css/*") if p.name != "site.css"]
+    allow = {"site.css", "ask.css"}
+    strays = [p.relative_to(dist) for p in dist.glob("css/*") if p.name not in allow]
     if strays:
         fail("css-asset-exists",
-             f"unexpected file(s) beside the stylesheet: "
-             f"{', '.join(map(str, strays))} — one /css/site.css, nothing else")
+             f"unexpected file(s) beside the stylesheets: "
+             f"{', '.join(map(str, strays))} — css/site.css and css/ask.css, "
+             f"nothing else")
+    ask = dist / "css" / "ask.css"
+    if not ask.is_file():
+        fail("css-asset-exists", "css/ask.css is missing — the /ask/ page links it")
     data = css.read_bytes()
     if not data:
         fail("css-asset-exists", f"{CSS_PATH} is empty")
+    if not ask.read_bytes():
+        fail("css-asset-exists", "css/ask.css is empty")
     return hashlib.sha256(data).hexdigest()
 
 
