@@ -1,0 +1,11 @@
+name: lab-labeled-probe
+on:
+  pull_request:
+    types: [labeled]
+permissions:
+  contents: read
+jobs:
+  probe:
+    runs-on: ubuntu-latest
+    steps:
+      - run: echo "LABELED PROBE ${{ github.event.label.name }}"

@@ -1,0 +1,28 @@
+name: lab-trigger
+
+on:
+  pull_request:
+    types: [opened, synchronize, labeled]
+
+permissions:
+  contents: read
+  pull-requests: read
+
+jobs:
+  log:
+    runs-on: ubuntu-latest
+    steps:
+      - name: log pull_request payload
+        run: |
+          echo "event=$GITHUB_EVENT_NAME action=$GITHUB_EVENT_ACTION"
+          echo "workflow_sha=$GITHUB_SHA"
+          echo "pr=${{ github.event.pull_request.number }}"
+          echo "head=${{ github.event.pull_request.head.sha }}"
+          echo "repo=${{ github.repository }}"
+          echo "head_repo=${{ github.event.pull_request.head.repo.full_name }}"
+          {
+            echo '### lab-trigger payload'
+            echo '```json'
+            echo '${{ toJson(github.event) }}'
+            echo '```'
+          } >> "$GITHUB_STEP_SUMMARY"
